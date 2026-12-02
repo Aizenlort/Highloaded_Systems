@@ -1,0 +1,102 @@
+asyncapi: 2.6.0
+info:
+  title: presence-events
+  version: 1.0.0
+  description: |
+    Топик Kafka для событий изменения статуса присутствия пользователя
+    (online, typing).
+
+    Продюсер: Presence Service (связь 14).
+    Консьюмер: Gateway (связь 20a).
+
+    Партиционирование: ключ = user_id. Все события одного пользователя
+    попадают в одну партицию, что гарантирует правильный порядок
+    обновлений статуса (например, online -> typing -> online).
+
+    Семантика доставки: at-least-once. События несут конечное состояние
+    и временную метку. Консьюмер (Gateway) идемпотентен: дубли или
+    устаревшие события игнорируются на основе occurred_at (last-write-wins).
+  contact:
+    name: Messenger Team
+    email: team@messenger.local
+
+servers:
+  production:
+    url: kafka-broker:9092
+    protocol: kafka-secure
+    description: Kafka cluster, 3 брокера, RF=3, min.insync.replicas=2
+
+defaultContentType: application/json
+
+channels:
+  presence-events:
+    description: |
+      События статуса присутствия. Используется для отображения
+      "онлайн" и "печатает..." у контактов пользователя.
+    publish:
+      summary: Публикация события присутствия
+      operationId: publishPresenceEvent
+      message:
+        $ref: '#/components/messages/PresenceUpdated'
+    subscribe:
+      summary: Чтение событий присутствия
+      operationId: consumePresenceEvents
+      message:
+        $ref: '#/components/messages/PresenceUpdated'
+
+components:
+  messages:
+    PresenceUpdated:
+      name: PresenceUpdated
+      title: Статус присутствия обновлен
+      summary: |
+        Публикуется Presence Service при получении heartbeat или typing-сигнала
+        (связь 14). Gateway транслирует статус подписчикам (связь 20a).
+      contentType: application/json
+      x-scenarios: [S3]
+      x-idempotency: |
+        Продюсер: enable.idempotence=true, ключ user_id.
+        Консьюмер: естественная идемпотентность (broadcast конечного состояния).
+        При получении дубля или события с occurred_at меньше текущего,
+        Gateway игнорирует обновление (last-write-wins).
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: user_id (UUID) - владелец статуса
+      payload:
+        $ref: '#/components/schemas/PresenceUpdatedPayload'
+
+  schemas:
+    PresenceUpdatedPayload:
+      type: object
+      required: [event_id, event_type, occurred_at, user_id, state]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+          description: Уникальный ID события
+        event_type:
+          type: string
+          const: PresenceUpdated
+        occurred_at:
+          type: string
+          format: date-time
+          description: Время события. Используется для last-write-wins.
+        user_id:
+          type: string
+          format: uuid
+          description: Пользователь, чей статус изменился
+        state:
+          type: string
+          enum: [online, typing, offline]
+          description: |
+            Текущий статус. Значение offline публикуется фоновым job
+            при истечении TTL в Redis (вне текущих сценариев, но полезно
+            для контракта).
+        chat_id:
+          type: string
+          format: uuid
+          description: |
+            Заполняется только для state=typing. Указывает, в каком чате
+            пользователь печатает. Для state=online/offline отсутствует.

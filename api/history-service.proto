@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+package messenger.history.v1;
+
+option go_package = "github.com/messenger/api/history/v1;historyv1";
+
+import "google/protobuf/timestamp.proto";
+
+// HistoryService - чтение истории чата пакетами по 50 сообщений.
+// Вызывается из Gateway (связь 4 в C4-схеме).
+//
+// Сценарии: GetHistory - S2.
+service HistoryService {
+  // GetHistory возвращает страницу истории чата в хронологическом порядке.
+  // Сначала проверяется кэш в Redis (связь 11a); при промахе - чтение из
+  // Cassandra (связь 12) и заполнение кэша (связь 11b).
+  //
+  // Идемпотентность: естественная, чистое чтение.
+  //
+  // x-scenarios: [S2]
+  //
+  // Ошибки:
+  //   INVALID_ARGUMENT  - пустой chat_id, limit вне диапазона 1..100
+  //   NOT_FOUND         - чат не существует
+  //   PERMISSION_DENIED - запрашивающий не участник чата
+  //   UNAVAILABLE       - повторять
+  //   DEADLINE_EXCEEDED - повторять
+  rpc GetHistory(GetHistoryRequest) returns (GetHistoryResponse);
+}
+
+message GetHistoryRequest {
+  string chat_id = 1;
+  string requester_id = 2;
+  // Курсор пагинации: server_timestamp последнего сообщения предыдущей страницы.
+  // Пустой - первая страница (последние 50 сообщений).
+  google.protobuf.Timestamp before_ts = 3;
+  // Размер страницы. По умолчанию 50, максимум 100.
+  int32 limit = 4;
+}
+
+message GetHistoryResponse {
+  repeated Message messages = 1;
+  // Курсор для следующей страницы. Пустой - история закончилась.
+  google.protobuf.Timestamp next_before_ts = 2;
+  // Признак того, что данные отданы из кэша (для метрик hit/miss).
+  bool from_cache = 3;
+}
+
+message Message {
+  string message_id = 1;
+  string sender_id = 2;
+  string text = 3;
+  google.protobuf.Timestamp server_timestamp = 4;
+  bool deleted = 5;
+}

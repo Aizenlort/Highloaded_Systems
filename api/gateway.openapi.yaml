@@ -1,0 +1,307 @@
+openapi: 3.0.3
+info:
+  title: Gateway API
+  version: 1.0.0
+  description: |
+    Точка входа для клиентов (Mobile / Web). Принимает HTTP-запросы, 
+    валидирует JWT (связь 2 с OIDC) и проксирует вызовы во внутренние 
+    gRPC-сервисы.
+    
+    В дополнение к HTTP, Gateway держит WebSocket-соединения для 
+    двунаправленной передачи событий (доставка сообщений, статусы presence). 
+    WebSocket-фреймы семантически дублируют эндпоинты, описанные здесь, 
+    и используются для снижения задержки (latency).
+  contact:
+    name: Messenger Team
+    email: team@messenger.local
+
+servers:
+  - url: https://api.messenger.local/v1
+    description: Production environment
+
+security:
+  - BearerAuth: []
+
+paths:
+  /chats/{chat_id}/messages:
+    post:
+      summary: Отправить сообщение (личное или групповое)
+      operationId: sendMessage
+      x-scenarios: [S1, S4]
+      description: |
+        Отправляет сообщение в чат. Возвращает серверный ACK (семантика "Доставлено"
+        из ДЗ1). Для групповых чатов запускает асинхронный fan-out.
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Уникальный client_msg_id (UUID) для защиты от дублей при ретраях
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text:
+                  type: string
+                  maxLength: 4096
+      responses:
+        "200":
+          description: Сообщение принято и сохранено (статус "Доставлено")
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendMessageResponse'
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "409":
+          description: Ключ идемпотентности уже использован с другим телом запроса
+        "503":
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /chats/{chat_id}/history:
+    get:
+      summary: Загрузить историю переписки
+      operationId: getHistory
+      x-scenarios: [S2]
+      description: |
+        Возвращает пакет сообщений (по умолчанию 50). Чтение идет из кэша 
+        (Redis), при промахе - из Cassandra.
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: before_ts
+          in: query
+          required: false
+          description: Курсор пагинации (timestamp последнего сообщения предыдущей страницы)
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+      responses:
+        "200":
+          description: Страница истории успешно получена
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  messages:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Message'
+                  next_before_ts:
+                    type: string
+                    format: date-time
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "404":
+          $ref: '#/components/responses/NotFound'
+
+  /presence/heartbeat:
+    post:
+      summary: Обновить статус "онлайн"
+      operationId: sendHeartbeat
+      x-scenarios: [S3]
+      description: |
+        Продлевает TTL присутствия пользователя в Redis. В реальной системе 
+        вызывается каждые 5 секунд (в том числе по WebSocket).
+      responses:
+        "200":
+          description: Статус обновлен
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "503":
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /chats/{chat_id}/typing:
+    post:
+      summary: Отправить статус "печатает..."
+      operationId: sendTypingIndicator
+      x-scenarios: [S3]
+      description: |
+        Выставляет короткоживущий статус (TTL 5 секунд) для указанного чата.
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Статус обновлен
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+
+  /messages/{message_id}:
+    delete:
+      summary: Удалить сообщение (модерация)
+      operationId: deleteMessage
+      x-scenarios: [S5]
+      description: |
+        Помечает сообщение удаленным. Доступно только роли Moderator. 
+        Инвалидирует кэш и рассылает событие получателям.
+      parameters:
+        - name: message_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  description: Причина удаления для аудита
+      responses:
+        "200":
+          description: Сообщение удалено
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "404":
+          $ref: '#/components/responses/NotFound'
+
+  /chats:
+    post:
+      summary: Создать новый чат (личный или групповой)
+      operationId: createChat
+      x-scenarios: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Ключ идемпотентности для защиты от дублей
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, member_ids]
+              properties:
+                type:
+                  type: string
+                  enum: [personal, group]
+                member_ids:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                title:
+                  type: string
+                  description: Название группы (игнорируется для личных чатов)
+      responses:
+        "201":
+          description: Чат создан
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  chat_id:
+                    type: string
+                    format: uuid
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "409":
+          description: Ключ идемпотентности уже использован с другим телом запроса
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT, подписанный внешним OIDC-провайдером (связь 2)
+
+  schemas:
+    Message:
+      type: object
+      properties:
+        message_id:
+          type: string
+          format: uuid
+        sender_id:
+          type: string
+          format: uuid
+        text:
+          type: string
+        server_timestamp:
+          type: string
+          format: date-time
+        deleted:
+          type: boolean
+
+    SendMessageResponse:
+      type: object
+      properties:
+        message_id:
+          type: string
+          format: uuid
+        server_timestamp:
+          type: string
+          format: date-time
+        state:
+          type: string
+          enum: [sent]
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос (ошибка валидации)
+    Unauthorized:
+      description: Отсутствует или невалиден JWT
+    Forbidden:
+      description: Нет прав на операцию
+    NotFound:
+      description: Ресурс не найден
+    ServiceUnavailable:
+      description: Временная недоступность (клиент может повторить)

@@ -1,0 +1,63 @@
+syntax = "proto3";
+
+package messenger.chat.v1;
+
+option go_package = "github.com/messenger/api/chat/v1;chatv1";
+
+import "google/protobuf/timestamp.proto";
+
+// ChatService - управление чатами и участниками.
+// Вызывается из Gateway (связь 6) и из Delivery Worker (связь 16).
+//
+// Сценарии: GetChatMembers - S4 (fan-out). CreateChat - подготовительный,
+// явного сценария в ДЗ1 не имеет, но нужен для работы системы.
+service ChatService {
+  // CreateChat создаёт личный или групповой чат.
+  // Идемпотентность: ключ идемпотентности x-idempotency-key в метаданных gRPC;
+  // ключ хранится в PostgreSQL.
+  //
+  // x-scenarios: []
+  //
+  // Ошибки: INVALID_ARGUMENT, PERMISSION_DENIED - без повтора;
+  //         ALREADY_EXISTS при повторном ключе с тем же телом - успех на уровне
+  //         клиента; UNAVAILABLE, DEADLINE_EXCEEDED - повторять.
+  rpc CreateChat(CreateChatRequest) returns (CreateChatResponse);
+
+  // GetChatMembers возвращает список участников чата. Используется Delivery Worker
+  // для fan-out группового сообщения. Кэшируется в Chat Service.
+  // Идемпотентность: естественная, чистое чтение.
+  //
+  // x-scenarios: [S4]
+  //
+  // Ошибки: INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED - без повтора;
+  //         UNAVAILABLE, DEADLINE_EXCEEDED - повторять.
+  rpc GetChatMembers(GetChatMembersRequest) returns (GetChatMembersResponse);
+}
+
+message CreateChatRequest {
+  ChatType type = 1;
+  repeated string member_ids = 2;
+  string creator_id = 3;
+  string title = 4;
+}
+
+message CreateChatResponse {
+  string chat_id = 1;
+  google.protobuf.Timestamp created_at = 2;
+}
+
+message GetChatMembersRequest {
+  string chat_id = 1;
+}
+
+message GetChatMembersResponse {
+  repeated string member_ids = 1;
+  // Признак того, что ответ отдан из кэша участников (для метрик).
+  bool from_cache = 2;
+}
+
+enum ChatType {
+  CHAT_TYPE_UNSPECIFIED = 0;
+  CHAT_TYPE_PERSONAL = 1;
+  CHAT_TYPE_GROUP = 2;
+}

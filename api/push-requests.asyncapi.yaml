@@ -1,0 +1,108 @@
+asyncapi: 2.6.0
+info:
+  title: push-requests
+  version: 1.0.0
+  description: |
+    Топик Kafka для запросов на отправку push-уведомлений офлайн-пользователям.
+
+    Продюсер: Delivery Worker (связь 18).
+    Консьюмер: Notification Service (связь 19).
+
+    Партиционирование: ключ = recipient_id. Все push-запросы для одного
+    получателя попадают в одну партицию, что помогает соблюдать порядок
+    и равномерно распределять нагрузку между воркерами Notification Service.
+
+    Семантика доставки: at-least-once. Консьюмер дедуплицирует запросы
+    через SET NX processed:push:{message_id}:{recipient_id} в Redis
+    (см. db/redis.md), чтобы не отправлять дублирующие push-уведомления.
+  contact:
+    name: Messenger Team
+    email: team@messenger.local
+
+servers:
+  production:
+    url: kafka-broker:9092
+    protocol: kafka-secure
+    description: Kafka cluster, 3 брокера, RF=3, min.insync.replicas=2
+
+defaultContentType: application/json
+
+channels:
+  push-requests:
+    description: |
+      Запросы на отправку push. Генерируются Delivery Worker, когда
+      получатель находится офлайн (нет активной WebSocket-сессии).
+    publish:
+      summary: Публикация запроса на push
+      operationId: publishPushRequest
+      message:
+        $ref: '#/components/messages/PushRequested'
+    subscribe:
+      summary: Чтение запросов на push
+      operationId: consumePushRequests
+      message:
+        $ref: '#/components/messages/PushRequested'
+
+components:
+  messages:
+    PushRequested:
+      name: PushRequested
+      title: Запрос на отправку push-уведомления
+      summary: |
+        Публикуется Delivery Worker после определения офлайн-статуса
+        получателя (связь 18). Notification Service читает событие и
+        отправляет push через APNs/FCM (связь 21).
+      contentType: application/json
+      x-scenarios: [S1, S4]
+      x-idempotency: |
+        Продюсер: enable.idempotence=true, ключ recipient_id.
+        Консьюмер: SET NX processed:push:{message_id}:{recipient_id} TTL 24h.
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: recipient_id (UUID)
+      payload:
+        $ref: '#/components/schemas/PushRequestedPayload'
+
+  schemas:
+    PushRequestedPayload:
+      type: object
+      required: [event_id, event_type, occurred_at, message_id, recipient_id, chat_id, sender_id, text]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+          description: Уникальный ID события
+        event_type:
+          type: string
+          const: PushRequested
+        occurred_at:
+          type: string
+          format: date-time
+        message_id:
+          type: string
+          format: uuid
+        recipient_id:
+          type: string
+          format: uuid
+          description: Кому отправлять push
+        chat_id:
+          type: string
+          format: uuid
+        sender_id:
+          type: string
+          format: uuid
+          description: Отправитель (для отображения имени в push)
+        text:
+          type: string
+          maxLength: 4096
+          description: |
+            Текст сообщения. Notification Service может обрезать его
+            перед отправкой в APNs/FCM (лимиты провайдеров).
+        collapse_id:
+          type: string
+          description: |
+            Идентификатор для схлопывания push на стороне провайдера
+            (apns-collapse-id / collapse_key). Совпадает с chat_id,
+            чтобы в шторке не копились десятки уведомлений из одного чата.
