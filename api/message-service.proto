@@ -1,0 +1,124 @@
+syntax = "proto3";
+
+package messenger.message.v1;
+
+option go_package = "github.com/messenger/api/message/v1;messagev1";
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/empty.proto";
+
+// MessageService - основной сервис отправки и подтверждения доставки сообщений.
+// Вызывается из Gateway (связь 3 в C4-схеме).
+//
+// Сценарии (см. docs/2-architecture.md, раздел 4):
+//   SendMessage       - S1 (личное сообщение), S4 (групповое сообщение)
+//   DeliveryReceipt   - S1 (получение ACK от устройства получателя)
+//
+// Семантика "Доставлено" (см. docs/1-requirements.md, раздел 8.1):
+//   Серверный ACK, который возвращает SendMessage, - это и есть статус "Доставлено"
+//   из ДЗ1. Он означает: сообщение сохранено с durability 99.999% и опубликовано
+//   событие MessageCreated. Участок до этого ACK входит в целевой p99 < 300 мс
+//   для S1. Фактическая доставка на устройство получателя - отдельный freshness-SLO
+//   и подтверждается через DeliveryReceipt.
+service MessageService {
+  // SendMessage принимает сообщение от отправителя, проверяет членство в чате,
+  // сохраняет сообщение с гарантией durability, публикует событие MessageCreated
+  // и возвращает ACK.
+  //
+  // Идемпотентность: ключ идемпотентности - client_msg_id в теле запроса.
+  // На стороне MessageService выполняется INSERT ... ON CONFLICT DO NOTHING
+  // в PostgreSQL (связь 8b). При повторе с тем же client_msg_id возвращается
+  // тот же message_id, дубль в Cassandra не создаётся.
+  //
+  // x-scenarios: [S1, S4]
+  //
+  // Ошибки:
+  //   INVALID_ARGUMENT    - пустой client_msg_id, пустой text, некорректный chat_id
+  //   NOT_FOUND           - чат не существует
+  //   PERMISSION_DENIED   - отправитель не является участником чата
+  //   ALREADY_EXISTS      - client_msg_id уже использован с другим телом запроса
+  //                         (повторять нельзя; если тело совпадает - это успех, см. ниже)
+  //   UNAVAILABLE         - временная недоступность (повторять)
+  //   DEADLINE_EXCEEDED   - таймаут (повторять)
+  //
+  // Коды для повтора: UNAVAILABLE, DEADLINE_EXCEEDED.
+  // Коды без повтора: INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED, ALREADY_EXISTS
+  //   (при совпадении тела повтор считается успехом на уровне клиента и не приводит
+  //   к дублю - см. примечание ниже).
+  rpc SendMessage(SendMessageRequest) returns (SendMessageResponse);
+
+  // DeliveryReceipt принимает подтверждение от устройства получателя о том,
+  // что сообщение фактически доставлено. Публикует событие MessageDelivered.
+  //
+  // Идемпотентность: естественная по (message_id, state). Повтор с тем же
+  // message_id и state не меняет итоговое состояние. Побочный эффект повтора -
+  // дубль события MessageDelivered в Kafka; консьюмеры (связь 20c) дедуплицируют
+  // по message_id и не показывают дубль в UI.
+  //
+  // x-scenarios: [S1]
+  //
+  // Ошибки:
+  //   INVALID_ARGUMENT    - пустой message_id, неизвестный state
+  //   NOT_FOUND           - сообщение не существует
+  //   UNAVAILABLE         - повторять
+  //   DEADLINE_EXCEEDED   - повторять
+  //
+  // Коды для повтора: UNAVAILABLE, DEADLINE_EXCEEDED.
+  // Коды без повтора: INVALID_ARGUMENT, NOT_FOUND.
+  rpc DeliveryReceipt(DeliveryReceiptRequest) returns (DeliveryReceiptResponse);
+}
+
+message SendMessageRequest {
+  // Уникальный идентификатор сообщения, сгенерированный клиентом (UUID v4).
+  // Используется как ключ идемпотентности.
+  string client_msg_id = 1;
+
+  // Идентификатор чата (личного или группового).
+  string chat_id = 2;
+
+  // Идентификатор отправителя. Заполняется Gateway по JWT, не берётся из тела.
+  string sender_id = 3;
+
+  // Текст сообщения. Для MVP - plain text, до 4096 символов.
+  string text = 4;
+
+  // Клиентская метка времени отправки (для отображения "время отправки" в UI).
+  google.protobuf.Timestamp client_timestamp = 5;
+}
+
+message SendMessageResponse {
+  // Серверный идентификатор сообщения. Совпадает с client_msg_id при первом
+  // успешном вызове и при повторе с тем же client_msg_id.
+  string message_id = 1;
+
+  // Серверная метка времени сохранения сообщения.
+  google.protobuf.Timestamp server_timestamp = 2;
+
+  // Статус доставки на момент ответа. Всегда SENT для SendMessage:
+  // это серверный ACK, а не подтверждение устройства получателя.
+  DeliveryState state = 3;
+}
+
+message DeliveryReceiptRequest {
+  string message_id = 1;
+  string recipient_id = 2;
+  DeliveryState state = 3;
+  google.protobuf.Timestamp received_at = 4;
+}
+
+message DeliveryReceiptResponse {
+  // Пустой ответ. Gateway не ждёт результата для показа пользователю A.
+}
+
+enum ChatType {
+  CHAT_TYPE_UNSPECIFIED = 0;
+  CHAT_TYPE_PERSONAL = 1;
+  CHAT_TYPE_GROUP = 2;
+}
+
+enum DeliveryState {
+  DELIVERY_STATE_UNSPECIFIED = 0;
+  DELIVERY_STATE_SENT = 1;       // серверный ACK (SendMessage)
+  DELIVERY_STATE_DELIVERED = 2;  // ACK от устройства получателя (DeliveryReceipt)
+  DELIVERY_STATE_READ = 3;       // вне рамок текущих сценариев
+}

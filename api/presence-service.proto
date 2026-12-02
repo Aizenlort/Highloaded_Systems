@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package messenger.presence.v1;
+
+option go_package = "github.com/messenger/api/presence/v1;presencev1";
+
+import "google/protobuf/empty.proto";
+
+// PresenceService - учёт heartbeat и статуса "печатает...".
+// Вызывается из Gateway (связь 5 в C4-схеме).
+//
+// Сценарии: Heartbeat, TypingIndicator - S3.
+//
+// Состояние хранится в Redis с TTL (связь 13) и публикуется в Kafka (связь 14)
+// как PresenceUpdated. Eventual consistency: допустимая задержка актуализации
+// у подписчиков - до 2-3 секунд.
+service PresenceService {
+  // Heartbeat продлевает TTL присутствия пользователя в Redis.
+  // Идемпотентность: естественная, SETEX - конечное состояние.
+  //
+  // x-scenarios: [S3]
+  //
+  // Ошибки: INVALID_ARGUMENT, PERMISSION_DENIED - без повтора;
+  //         UNAVAILABLE, DEADLINE_EXCEEDED - повторять.
+  rpc Heartbeat(HeartbeatRequest) returns (google.protobuf.Empty);
+
+  // TypingIndicator выставляет короткоживущий (TTL 5 с) статус "печатает...".
+  // Идемпотентность: естественная, SETEX - конечное состояние.
+  //
+  // x-scenarios: [S3]
+  //
+  // Ошибки: INVALID_ARGUMENT, PERMISSION_DENIED - без повтора;
+  //         UNAVAILABLE, DEADLINE_EXCEEDED - повторять.
+  rpc TypingIndicator(TypingIndicatorRequest) returns (google.protobuf.Empty);
+}
+
+message HeartbeatRequest {
+  string user_id = 1;
+}
+
+message TypingIndicatorRequest {
+  string user_id = 1;
+  string chat_id = 2;
+}
