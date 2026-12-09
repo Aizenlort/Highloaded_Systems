@@ -1,0 +1,118 @@
+global:
+  imageRegistry: "registry.example.com/messenger"
+  imageTag: "1.0.0"
+
+services:
+  gateway:
+    port: 8080
+    replicas: 1
+    resources:
+      requests: { cpu: "500m", memory: "512Mi" }
+      limits: { cpu: "1000m", memory: "1Gi" }
+    hpa:
+      enabled: false
+      minReplicas: 3
+      maxReplicas: 15
+      targetCPU: 70
+    pdb:
+      enabled: false
+      minAvailable: 2
+
+  message-service:
+    port: 9090
+    replicas: 1
+    resources:
+      requests: { cpu: "1", memory: "1Gi" }
+      limits: { cpu: "2", memory: "2Gi" }
+    hpa:
+      enabled: false
+      minReplicas: 3
+      maxReplicas: 12
+      targetCPU: 75
+    pdb:
+      enabled: false
+      minAvailable: 2
+
+  presence-service:
+    port: 9091
+    replicas: 1
+    resources:
+      requests: { cpu: "200m", memory: "256Mi" }
+      limits: { cpu: "500m", memory: "512Mi" }
+    hpa:
+      enabled: false
+      minReplicas: 3
+      maxReplicas: 10
+      targetCPU: 70
+    pdb:
+      enabled: false
+      minAvailable: 2
+
+  history-service:
+    port: 9092
+    replicas: 1
+    resources:
+      requests: { cpu: "500m", memory: "512Mi" }
+      limits: { cpu: "1000m", memory: "1Gi" }
+    hpa:
+      enabled: false
+      minReplicas: 3
+      maxReplicas: 8
+      targetCPU: 70
+    pdb:
+      enabled: false
+      minAvailable: 2
+
+  delivery-worker:
+    port: 9093
+    replicas: 1
+    resources:
+      requests: { cpu: "500m", memory: "512Mi" }
+      limits: { cpu: "1000m", memory: "1Gi" }
+    hpa:
+      enabled: false
+      minReplicas: 3
+      maxReplicas: 12
+      targetCPU: 80
+    pdb:
+      enabled: false
+      minAvailable: 2
+
+  notification-service:
+    port: 9094
+    replicas: 1
+    resources:
+      requests: { cpu: "200m", memory: "256Mi" }
+      limits: { cpu: "500m", memory: "512Mi" }
+    hpa:
+      enabled: false
+      minReplicas: 3
+      maxReplicas: 15
+      targetCPU: 80
+    pdb:
+      enabled: false
+      minAvailable: 2
+
+  chat-service:
+    port: 9095
+    replicas: 2 # Фиксировано 2
+    resources:
+      requests: { cpu: "200m", memory: "256Mi" }
+      limits: { cpu: "500m", memory: "512Mi" }
+    hpa:
+      enabled: false
+    pdb:
+      enabled: false
+      minAvailable: 1
+
+  moderation-service:
+    port: 9096
+    replicas: 2 # Фиксировано 2
+    resources:
+      requests: { cpu: "200m", memory: "256Mi" }
+      limits: { cpu: "500m", memory: "512Mi" }
+    hpa:
+      enabled: false
+    pdb:
+      enabled: false
+      minAvailable: 1
