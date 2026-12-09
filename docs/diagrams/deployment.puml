@@ -1,0 +1,57 @@
+@startuml C4_Deployment_prod
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Deployment.puml
+
+title Deployment Diagram for Messenger System (prod)
+
+Deployment_Node(cloud, "Yandex Cloud (Region: ru-central1)", "Cloud Provider") {
+
+    Deployment_Node(lb, "Cloud Load Balancer", "Yandex ALB (created by Istio)") {
+        Container(gw_lb, "Ingress Gateway Service", "Kubernetes LoadBalancer")
+    }
+
+    Deployment_Node(az1, "Availability Zone A (ru-central1-a)", "Zone") {
+        Deployment_Node(k8s_az1, "Kubernetes Cluster (Worker Nodes)", "K8s") {
+            Deployment_Node(gw_pod_1, "Gateway Pods (x3)", "Istio + App")
+            Deployment_Node(ms_pod_1, "Message Svc Pods (x2)", "Istio + App")
+            Deployment_Node(app_pods_1, "Other Services (PS, HS, DW, NS, CS, MOD)", "Istio + App")
+            Deployment_Node(cass_1, "Cassandra Node 1", "StatefulSet")
+            Deployment_Node(kafka_1, "Kafka Broker 1", "Strimzi")
+        }
+        Deployment_Node(pg_az1, "Managed PostgreSQL Master", "Yandex MDB")
+        Deployment_Node(redis_az1, "Managed Redis Master", "Yandex MDB")
+    }
+
+    Deployment_Node(az2, "Availability Zone B (ru-central1-b)", "Zone") {
+        Deployment_Node(k8s_az2, "Kubernetes Cluster (Worker Nodes)", "K8s") {
+            Deployment_Node(gw_pod_2, "Gateway Pods (x2)", "Istio + App")
+            Deployment_Node(ms_pod_2, "Message Svc Pods (x2)", "Istio + App")
+            Deployment_Node(app_pods_2, "Other Services (PS, HS, DW, NS, CS, MOD)", "Istio + App")
+            Deployment_Node(cass_2, "Cassandra Node 2", "StatefulSet")
+            Deployment_Node(kafka_2, "Kafka Broker 2", "Strimzi")
+        }
+        Deployment_Node(pg_az2, "Managed PostgreSQL Replica", "Yandex MDB")
+        Deployment_Node(redis_az2, "Managed Redis Replica", "Yandex MDB")
+    }
+
+    Deployment_Node(az3, "Availability Zone C (ru-central1-c)", "Zone") {
+        Deployment_Node(k8s_az3, "Kubernetes Cluster (Worker Nodes)", "K8s") {
+            Deployment_Node(gw_pod_3, "Gateway Pods (x2)", "Istio + App")
+            Deployment_Node(ms_pod_3, "Message Svc Pods (x2)", "Istio + App")
+            Deployment_Node(app_pods_3, "Other Services (PS, HS, DW, NS, CS, MOD)", "Istio + App")
+            Deployment_Node(cass_3, "Cassandra Node 3", "StatefulSet")
+            Deployment_Node(kafka_3, "Kafka Broker 3", "Strimzi")
+        }
+        Deployment_Node(pg_az3, "Managed PostgreSQL Replica", "Yandex MDB")
+        Deployment_Node(redis_az3, "Managed Redis Replica", "Yandex MDB")
+    }
+}
+
+Rel(gw_lb, gw_pod_1, "Routes traffic to")
+Rel(gw_lb, gw_pod_2, "Routes traffic to")
+Rel(gw_lb, gw_pod_3, "Routes traffic to")
+Rel(ms_pod_1, pg_az1, "Writes / Reads")
+Rel(ms_pod_1, cass_1, "Writes messages")
+Rel(app_pods_1, redis_az1, "Cache / Presence")
+Rel(app_pods_1, kafka_1, "Publish / Consume")
+
+@enduml
