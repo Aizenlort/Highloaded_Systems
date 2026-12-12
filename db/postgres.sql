@@ -46,7 +46,7 @@ CREATE TABLE idempotency_keys (
 --         RETURNING result_id;
 --     SELECT result_id, body_hash FROM idempotency_keys WHERE scope = 'send_message' AND key = $1;
 --
---   Chat Service (связь 6a):
+--   Chat Service (связь 26a, 26b):
 --     INSERT INTO chats (chat_id, type, title) VALUES ($1, $2, $3);
 --     INSERT INTO chat_members (chat_id, user_id, role) VALUES ($1, $2, $3), ...;
 --     INSERT INTO idempotency_keys (scope, key, body_hash, result_id)
@@ -54,3 +54,4 @@ CREATE TABLE idempotency_keys (
 --         ON CONFLICT (scope, key) DO NOTHING
 --         RETURNING result_id;
 --     SELECT result_id, body_hash FROM idempotency_keys WHERE scope = 'create_chat' AND key = $1;
+--     SELECT user_id FROM chat_members WHERE chat_id = $1; -- 26b: для GetChatMembers при промахе кэша

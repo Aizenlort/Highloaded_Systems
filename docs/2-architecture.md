@@ -21,32 +21,32 @@ flowchart TB
     end
 
     subgraph entry["Entry Point"]
-        GW["API / WebSocket Gateway [M1]<br/>Envoy/Istio + Go WS handler"]
+        GW["API / WebSocket Gateway [M1]<br/>Envoy/Istio + Go WS handler<br/><i>Точка входа, маршрутизация, JWT</i>"]
     end
 
     subgraph services["Services"]
-        MS["Message Service [M2]<br/>(Go)"]
-        CS["Chat Service [M2]<br/>(Go)"]
-        HS["History Service [M2]<br/>(Go)"]
-        PS["Presence Service [M2]<br/>(Go)"]
-        DW["Delivery Worker [M2]<br/>(Go)"]
-        NS["Notification Service [M2]<br/>(Go)"]
-        MOD["Moderation Service [M2]<br/>(Go)"]
+        MS["Message Service [M2]<br/>(Go)<br/><i>Сохранение и выдача сообщений</i>"]
+        CS["Chat Service [M2]<br/>(Go)<br/><i>Управление чатами и участниками</i>"]
+        HS["History Service [M2]<br/>(Go)<br/><i>Чтение истории переписки</i>"]
+        PS["Presence Service [M2]<br/>(Go)<br/><i>Учет статусов онлайн/печатает</i>"]
+        DW["Delivery Worker [M2]<br/>(Go)<br/><i>Fan-out и маршрутизация online/offline</i>"]
+        NS["Notification Service [M2]<br/>(Go)<br/><i>Отправка Push через APNs/FCM</i>"]
+        MOD["Moderation Service [M2]<br/>(Go)<br/><i>Поиск и удаление сообщений</i>"]
     end
 
     subgraph storage["Storage"]
-        PG[("PostgreSQL [M4]<br/>chats, members, idempotency")]
-        CASS[("Cassandra [M5]<br/>messages")]
-        REDIS[("Redis [M6]<br/>presence, cache, dedup")]
+        PG[("PostgreSQL [M4]<br/><i>Чаты, участники, идемпотентность</i>")]
+        CASS[("Cassandra [M5]<br/><i>История сообщений</i>")]
+        REDIS[("Redis [M6]<br/><i>Presence, кэш, дедупликация</i>")]
     end
 
     subgraph queue["Queue"]
-        KAFKA[["Kafka [M3]<br/>message-events, presence-events, push-requests"]]
+        KAFKA[["Kafka [M3]<br/><i>Асинхронные события</i>"]]
     end
 
     subgraph external["External"]
-        OIDC["OIDC Provider [M7]"]
-        PUSH["Push Provider [M8]<br/>(APNs / FCM)"]
+        OIDC["OIDC Provider [M7]<br/><i>Внешний провайдер идентификации (JWT)</i>"]
+        PUSH["Push Provider [M8]<br/>(APNs / FCM)<br/><i>Внешняя доставка push</i>"]
     end
 
     Client -->|1| GW
@@ -72,9 +72,11 @@ flowchart TB
     NS -->|21| PUSH
     MOD -->|22| CASS
     MOD -.->|23| KAFKA
-    DW -->|24| REDIS
+    DW -->|24a| REDIS
+    DW -->|24b| REDIS
     MOD -->|25| REDIS
     CS -->|26| PG
+    NS -->|27| REDIS
 
     classDef entryPoint fill:#d1ecf1,stroke:#0c5460
     classDef service fill:#e2e3e5,stroke:#383d41
@@ -129,9 +131,11 @@ flowchart TB
 | 21 | NS -> PUSH | HTTPS | sync | Отправка push | S1, S4 |
 | 22 | MOD -> CASS | CQL | sync | SELECT message + UPDATE deleted | S5 |
 | 23 | MOD -> Kafka | producer | async | MessageDeleted | S5 |
-| 24 | DW -> REDIS | RESP | sync | GET presence для маршрутизации online/offline | S1, S4 |
+| 24a | DW -> REDIS | RESP | sync | GET presence (чтение) | S1, S4 |
+| 24b | DW -> REDIS | RESP | sync | SET NX processed:msg (запись) | S1, S4 |
 | 25 | MOD -> REDIS | RESP | sync | UNLINK history:{chat_id}:* - инвалидация кэша | S5 |
 | 26 | CS -> PG | SQL | sync | Создание чата, чтение участников | подготовительный, S4 |
+| 27 | NS -> REDIS | RESP | sync | SET NX processed:push (запись) | S1, S4 |
 
 ## 3. Трассировка сценариев (TRACE)
 
@@ -140,6 +144,15 @@ flowchart TB
 - Связь 1 (Client -> Gateway) присутствует в каждом сценарии как точка входа.
 - Шаги с пометкой "после ответа" выполняются асинхронно и не входят в бюджет p99 сценария на стороне отправителя.
 - Номера связей соответствуют C4-схеме (раздел 2). Новые связи, обнаруженные при трассировке (24, 25, 26), добавлены в схему.
+
+### S0. Создание чата (подготовительный)
+
+| Шаг | Связь | Операция | Данные |
+| :--- | :--- | :--- | :--- |
+| 1 | 1 | CreateChat (HTTPS) | type, member_ids, idempotency_key |
+| 2 | 6a | ChatService.CreateChat (gRPC) | |
+| 3 | 26a | INSERT chats, chat_members, idempotency_keys (PG) | |
+| 4 | - | Ответ клиенту (201 Created) | chat_id |
 
 ### S1. Отправка и доставка личного сообщения (главный сценарий)
 
@@ -155,16 +168,18 @@ flowchart TB
 | 6 | 10 | publish MessageCreated | key=chat_id |
 | 7 | - | Ответ ACK отправителю A (Sent) | message_id, timestamp |
 | 8, после ответа | 15 | MessageCreated -> Delivery Worker | |
-| 9, после ответа | 24 | GET presence:{user_id_B} (Redis) | Онлайн / офлайн |
-| 10а, после ответа (онлайн) | 17 | DeliverMessage по WebSocket | |
-| 10б, после ответа (офлайн) | 18 | publish PushRequested | |
-| 11б, после ответа | 19 | PushRequested -> Notification Service | |
-| 12б, после ответа | 21 | HTTPS APNs/FCM send | |
-| 13, после ответа | 1 | DeliveryReceipt от клиента B | message_id, state=Delivered |
-| 14, после ответа | 3 | MessageService.DeliveryReceipt (gRPC) | |
-| 15, после ответа | 10 | publish MessageDelivered | |
-| 16, после ответа | 20 | MessageDelivered -> Gateway | |
-| 17, после ответа | 1 | Push MessageDelivered по WS клиенту A | Статус "Delivered" у A |
+| 9, после ответа | 24b | SET NX processed:msg:{message_id} (Redis) | Проверка на дубль |
+| 10, после ответа | 24a | GET presence:{user_id_B} (Redis) | Онлайн / офлайн |
+| 11а, после ответа (онлайн) | 17 | DeliverMessage по WebSocket | |
+| 11б, после ответа (офлайн) | 18 | publish PushRequested | |
+| 12б, после ответа | 19 | PushRequested -> Notification Service | |
+| 13б, после ответа | 27 | SET NX processed:push:{message_id}:{recipient_id} (Redis) | Проверка на дубль push |
+| 14б, после ответа | 21 | HTTPS APNs/FCM send | |
+| 15, после ответа | 1 | DeliveryReceipt от клиента B | message_id, state=Delivered |
+| 16, после ответа | 3 | MessageService.DeliveryReceipt (gRPC) | |
+| 17, после ответа | 10 | publish MessageDelivered | |
+| 18, после ответа | 20 | MessageDelivered -> Gateway | |
+| 19, после ответа | 1 | Push MessageDelivered по WS клиенту A | Статус "Delivered" у A |
 
 Допущение: состояние Delivered не персистится (эфемерно, транслируется через WS). Если A офлайн в момент получения receipt - статус ему не доставляется; допустимо для MVP.
 
@@ -210,13 +225,15 @@ flowchart TB
 | 6 | 10 | publish MessageCreated | key=chat_id |
 | 7 | - | Ответ ACK отправителю (Sent) | |
 | 8, после ответа | 15 | MessageCreated -> Delivery Worker | |
-| 9, после ответа | 16 | ChatService.GetChatMembers (gRPC) | 100 members (из кэша или PG) |
-| 9.1, после ответа | 26b | SELECT chat_members (PG, при промахе кэша CS) | Список участников |
-| 10, после ответа | 24 | MGET presence:{user_id} x100 (pipeline) | online / offline |
-| 11, после ответа | 17 (x N онлайн) | DeliverMessage по WebSocket | N ~ 30 (30% активных) |
-| 12, после ответа | 18 (x M офлайн) | publish PushRequested | M ~ 70 |
-| 13, после ответа | 19 | PushRequested -> Notification Service | |
-| 14, после ответа | 21 | HTTPS APNs/FCM (rate-limited) | |
+| 9, после ответа | 24b | SET NX processed:msg:{message_id} (Redis) | Проверка на дубль |
+| 10, после ответа | 16 | ChatService.GetChatMembers (gRPC) | 100 members (из кэша или PG) |
+| 11, после ответа | 26b | SELECT chat_members (PG, при промахе кэша CS) | Список участников |
+| 12, после ответа | 24a | MGET presence:{user_id} x100 (pipeline) | online / offline |
+| 13, после ответа | 17 (x N онлайн) | DeliverMessage по WebSocket | N ~ 30 (30% активных) |
+| 14, после ответа | 18 (x M офлайн) | publish PushRequested | M ~ 70 |
+| 15, после ответа | 19 | PushRequested -> Notification Service | |
+| 16, после ответа | 27 | SET NX processed:push (Redis) | Проверка на дубль push |
+| 17, после ответа | 21 | HTTPS APNs/FCM (rate-limited) | |
 
 Допущение: 30% участников активны в пике (обосновано в `../docs/1-requirements.md`, раздел 8). Шаги 11 и 12 - параллельные вызовы по одной связи.
 
@@ -246,46 +263,50 @@ flowchart TB
 
 | Связь | Откуда и куда | Протокол и тип | Операция | Идемпотентность и чем обеспечена | Ошибки для повтора | Ошибки без повтора |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1a | Client -> GW | WSS, sync | SendMessage | Да, ключ идемпотентности: client_msg_id в теле запроса; GW передаёт его в MS, MS проверяет через PG (связь 8b). | 502, 503, 504, обрыв соединения | 400, 401, 403, 404, 409, 422 |
-| 1b | Client -> GW | HTTPS, sync | GetHistory | Да, естественная: чистое чтение. | 502, 503, 504, обрыв соединения | 400, 401, 403, 404 |
-| 1c | Client -> GW | WSS, sync | Heartbeat | Да, естественная: SETEX конечного состояния; повтор не меняет результат. | 502, 503, 504, обрыв соединения | 400, 401, 403 |
-| 1d | Client -> GW | WSS, sync | TypingIndicator | Да, естественная: SETEX конечного состояния с TTL. | 502, 503, 504, обрыв соединения | 400, 401, 403 |
-| 1e | Client -> GW | HTTPS, sync | DeleteMessage | Да, естественная: UPDATE deleted=true - конечное состояние; повтор не меняет результат. | 502, 503, 504, обрыв соединения | 400, 401, 403, 404 |
-| 2 | GW -> OIDC | HTTPS, sync | GetJwks | Да, естественная: чистое чтение JWKS. | 503, 504, таймаут | 401, 403, 404 |
-| 3a | GW -> MS | gRPC, sync | MessageService.SendMessage | Да, ключ идемпотентности: client_msg_id; MS использует INSERT ... ON CONFLICT в PG (связь 8b). | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED, ALREADY_EXISTS (как успех) |
-| 3b | GW -> MS | gRPC, sync | MessageService.DeliveryReceipt | Да, естественная по (message_id, state): повтор не меняет итоговое состояние; даёт дубль события MessageDelivered в Kafka, консьюмеры дедуплицируют по message_id. | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, NOT_FOUND |
-| 4 | GW -> HS | gRPC, sync | HistoryService.GetHistory | Да, естественная: чистое чтение. | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED |
-| 5a | GW -> PS | gRPC, sync | PresenceService.Heartbeat | Да, естественная: SETEX presence:{user_id} TTL 15 с - конечное состояние. | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, PERMISSION_DENIED |
-| 5b | GW -> PS | gRPC, sync | PresenceService.TypingIndicator | Да, естественная: SETEX presence:{user_id}:typing TTL 5 с - конечное состояние. | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, PERMISSION_DENIED |
-| 6a | GW -> CS | gRPC, sync | ChatService.CreateChat | Да, ключ идемпотентности: x-idempotency-key в метаданных gRPC; CS хранит ключ в PG. | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, PERMISSION_DENIED, ALREADY_EXISTS (как успех) |
-| 6b | GW -> CS | gRPC, sync | ChatService.GetChatMembers | Да, естественная: чистое чтение (с кэшем участников). | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED |
-| 7 | GW -> MOD | gRPC, sync | ModerationService.DeleteMessage | Да, естественная: UPDATE deleted=true - конечное состояние; повтор даёт дубль события MessageDeleted, консьюмеры дедуплицируют по message_id. | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED |
-| 8a | MS -> PG | SQL, sync | SELECT chat_member, chat_type | Да, естественная: чистое чтение. | connection error, serialization failure (40001), deadlock (40P01) | 08xxx (ошибки данных), 42xxx (синтаксис) |
-| 8b | MS -> PG | SQL, sync | INSERT idempotency_key ON CONFLICT DO NOTHING | Да, естественная: ON CONFLICT DO NOTHING - конечное состояние. | connection error, serialization failure (40001), deadlock (40P01) | 08xxx, 42xxx |
-| 9 | MS -> CASS | CQL, sync | INSERT INTO messages | Да, естественная: INSERT - upsert по primary key (chat_id, message_id); повтор с теми же данными не меняет строку. | Unavailable, Timeout, WriteTimeout, ReadTimeout | InvalidQuery, Unauthorized, SyntaxError |
-| 10a | MS -> Kafka | producer, async | MessageCreated | Да, продюсер с enable.idempotence=true, ключ message_id; повтор не создаёт дубль. | RetriableException (NetworkException, TimeoutException, NotLeaderForPartition) | RecordTooLargeException, SerializationException, AuthorizationException |
-| 10b | MS -> Kafka | producer, async | MessageDelivered | Да, продюсер с enable.idempotence=true, ключ message_id; повтор не создаёт дубль. | RetriableException | RecordTooLargeException, SerializationException, AuthorizationException |
-| 11a | HS -> REDIS | RESP, sync | GET history:{chat_id}:{cursor} | Да, естественная: чистое чтение. | connection error, timeout, READONLY (при failover) | WRONGTYPE, NOAUTH |
-| 11b | HS -> REDIS | RESP, sync | SETEX history:{chat_id}:{cursor} | Да, естественная: SETEX - конечное состояние с TTL. | connection error, timeout, READONLY | WRONGTYPE, NOAUTH |
-| 12 | HS -> CASS | CQL, sync | SELECT messages WHERE chat_id, ts < cursor LIMIT 50 | Да, естественная: чистое чтение. | Unavailable, Timeout, ReadTimeout | InvalidQuery, Unauthorized |
-| 13 | PS -> REDIS | RESP, sync | SETEX presence:{user_id} TTL 15 | Да, естественная: SETEX - конечное состояние с TTL. | connection error, timeout, READONLY | WRONGTYPE, NOAUTH |
-| 14 | PS -> Kafka | producer, async | PresenceUpdated | Да, продюсер с enable.idempotence=true, ключ user_id; повтор с тем же state и timestamp идемпотентен. | RetriableException | RecordTooLargeException, SerializationException, AuthorizationException |
-| 15 | Kafka -> DW | consumer, async | MessageCreated, MessageDeleted | Да, консьюмер дедуплицирует по message_id: обработанные id хранятся в Redis (SET processed:msg:{message_id} TTL 24 ч); offset коммитится после успешной обработки. | RetriableException при обработке - retry с backoff, затем DLQ | Невалидное сообщение - DLQ, повтор бесполезен |
-| 16 | DW -> CS | gRPC, sync | ChatService.GetChatMembers | Да, естественная: чистое чтение (кэш участников в CS). | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED |
-| 17 | DW -> GW | gRPC, sync | Gateway.DeliverMessage | Да, естественная по (message_id, recipient_id): клиент дедуплицирует по message_id; повтор может дать дубль в WS, если клиент не дедуплицирует - ответственность клиента. | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, PERMISSION_DENIED (NOT_FOUND = клиент офлайн, обрабатывается как офлайн-ветка, не повтор) |
-| 18 | DW -> Kafka | producer, async | PushRequested | Да, продюсер с enable.idempotence=true, ключ message_id + recipient_id; повтор не создаёт дубль. | RetriableException | RecordTooLargeException, SerializationException, AuthorizationException |
-| 19 | Kafka -> NS | consumer, async | PushRequested | Да, консьюмер дедуплицирует по (message_id, recipient_id) через SET processed:push:{message_id}:{recipient_id} TTL 24 ч; offset коммитится после успешной обработки. | RetriableException - retry с backoff, затем DLQ | Невалидное сообщение - DLQ |
-| 20a | Kafka -> GW | consumer, async | PresenceUpdated | Да, естественная: broadcast конечного состояния; последнее событие выигрывает, дубль не меняет UI. | RetriableException - retry с backoff, затем DLQ | Невалидное сообщение - DLQ |
-| 20b | Kafka -> GW | consumer, async | MessageDeleted | Да, естественная: broadcast deleted=true - конечное состояние; дубль не меняет UI. | RetriableException - retry с backoff, затем DLQ | Невалидное сообщение - DLQ |
-| 20c | Kafka -> GW | consumer, async | MessageDelivered | Да, естественная: broadcast статуса; дубль не меняет UI. | RetriableException - retry с backoff, затем DLQ | Невалидное сообщение - DLQ |
-| 21 | NS -> PUSH | HTTPS, sync | SendPush | Нет, не идемпотентна: каждый push - отдельное сообщение. Дубли схлопываются провайдером по apns-collapse-id / collapse_key = message_id. | 500, 503, 429 (rate limit, backoff), таймаут | 400 (BadDeviceToken), 410 (Unregistered) - удалить токен, 403 (auth) |
-| 22a | MOD -> CASS | CQL, sync | SELECT message WHERE message_id | Да, естественная: чистое чтение. | Unavailable, Timeout, ReadTimeout | InvalidQuery, Unauthorized |
-| 22b | MOD -> CASS | CQL, sync | UPDATE messages SET deleted=true | Да, естественная: конечное состояние; повтор не меняет строку. | Unavailable, Timeout, WriteTimeout | InvalidQuery, Unauthorized |
-| 23 | MOD -> Kafka | producer, async | MessageDeleted | Да, продюсер с enable.idempotence=true, ключ message_id; повтор не создаёт дубль. | RetriableException | RecordTooLargeException, SerializationException, AuthorizationException |
-| 24 | DW -> REDIS | RESP, sync | GET presence:{user_id} | Да, естественная: чистое чтение. | connection error, timeout | WRONGTYPE, NOAUTH |
-| 25 | MOD -> REDIS | RESP, sync | UNLINK history:{chat_id}:* | Да, естественная: UNLINK несуществующего ключа возвращает 0, не ошибка; повтор не меняет состояние. | connection error, timeout, READONLY | WRONGTYPE, NOAUTH |
-| 26a | CS -> PG | SQL, sync | INSERT chats, chat_members, idempotency_keys | Да, ключ идемпотентности: x-idempotency-key; транзакция с ON CONFLICT в idempotency_keys. | connection error, 40001, 40P01 | 08xxx, 42xxx |
-| 26b | CS -> PG | SQL, sync | SELECT chat_members | Да, естественная: чистое чтение. | connection error, 40001, 40P01 | 08xxx, 42xxx |
+| 1a | Client -> GW | WSS, sync | SendMessage | Да, ключ идемпотентности: client_msg_id; GW передаёт его в MS. | 502, 503, 504, обрыв | 400, 401, 403, 404, 409, 422 |
+| 1b | Client -> GW | HTTPS, sync | GetHistory | Да, естественная (чтение). | 502, 503, 504, обрыв | 400, 401, 403, 404 |
+| 1c | Client -> GW | WSS, sync | Heartbeat | Да, естественная (SETEX). | 502, 503, 504, обрыв | 400, 401, 403 |
+| 1d | Client -> GW | WSS, sync | TypingIndicator | Да, естественная (SETEX). | 502, 503, 504, обрыв | 400, 401, 403 |
+| 1e | Client -> GW | HTTPS, sync | DeleteMessage | Да, естественная (UPDATE). | 502, 503, 504, обрыв | 400, 401, 403, 404 |
+| 1f | Client -> GW | HTTPS, sync | DeliveryReceipt | Да, естественная по (message_id, state). | 502, 503, 504, обрыв | 400, 401, 404 |
+| 1g | Client -> GW | HTTPS, sync | CreateChat | Да, ключ идемпотентности (x-idempotency-key). | 502, 503, 504, обрыв | 400, 401, 403, 409 |
+| 2 | GW -> OIDC | HTTPS, sync | GetJwks | Да, естественная (чтение). | 503, 504, таймаут | 401, 403, 404 |
+| 3a | GW -> MS | gRPC, sync | MessageService.SendMessage | Да, ключ идемпотентности (client_msg_id). | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED, ALREADY_EXISTS (как успех) |
+| 3b | GW -> MS | gRPC, sync | MessageService.DeliveryReceipt | Да, естественная по (message_id, state); дубль события в Kafka дедуплицируется. | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, NOT_FOUND |
+| 4 | GW -> HS | gRPC, sync | HistoryService.GetHistory | Да, естественная (чтение). | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED |
+| 5a | GW -> PS | gRPC, sync | PresenceService.Heartbeat | Да, естественная (SETEX). | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, PERMISSION_DENIED |
+| 5b | GW -> PS | gRPC, sync | PresenceService.TypingIndicator | Да, естественная (SETEX). | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, PERMISSION_DENIED |
+| 6a | GW -> CS | gRPC, sync | ChatService.CreateChat | Да, ключ идемпотентности (x-idempotency-key). | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, PERMISSION_DENIED, ALREADY_EXISTS (как успех) |
+| 6b | GW -> CS | gRPC, sync | ChatService.GetChatMembers | Да, естественная (чтение). | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED |
+| 7 | GW -> MOD | gRPC, sync | ModerationService.DeleteMessage | Да, естественная (UPDATE); дубль события дедуплицируется. | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED |
+| 8a | MS -> PG | SQL, sync | SELECT chat_member, chat_type | Да, естественная (чтение). | connection error, 40001, 40P01 | 08xxx, 42xxx |
+| 8b | MS -> PG | SQL, sync | INSERT idempotency_key | Да, естественная (ON CONFLICT). | connection error, 40001, 40P01 | 08xxx, 42xxx |
+| 9 | MS -> CASS | CQL, sync | INSERT INTO messages | Да, естественная (upsert по PK). | Unavailable, Timeout, WriteTimeout | InvalidQuery, Unauthorized |
+| 10a | MS -> Kafka | producer, async | MessageCreated | Да (enable.idempotence=true). | RetriableException | RecordTooLargeException, AuthorizationException |
+| 10b | MS -> Kafka | producer, async | MessageDelivered | Да (enable.idempotence=true). | RetriableException | RecordTooLargeException, AuthorizationException |
+| 11a | HS -> REDIS | RESP, sync | GET history:{chat_id}:{cursor} | Да, естественная (чтение). | connection error, timeout | WRONGTYPE, NOAUTH |
+| 11b | HS -> REDIS | RESP, sync | SETEX history:{chat_id}:{cursor} | Да, естественная (SETEX). | connection error, timeout | WRONGTYPE, NOAUTH |
+| 12 | HS -> CASS | CQL, sync | SELECT messages WHERE chat_id... | Да, естественная (чтение). | Unavailable, Timeout | InvalidQuery, Unauthorized |
+| 13 | PS -> REDIS | RESP, sync | SETEX presence:{user_id} | Да, естественная (SETEX). | connection error, timeout | WRONGTYPE, NOAUTH |
+| 14 | PS -> Kafka | producer, async | PresenceUpdated | Да (enable.idempotence=true). | RetriableException | RecordTooLargeException, AuthorizationException |
+| 15 | Kafka -> DW | consumer, async | MessageCreated, MessageDeleted | Да, консьюмер дедуплицирует через SET NX processed:msg | RetriableException (retry+DLQ) | Невалидное сообщение (DLQ) |
+| 16 | DW -> CS | gRPC, sync | ChatService.GetChatMembers | Да, естественная (чтение). | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, NOT_FOUND |
+| 17 | DW -> GW | gRPC, sync | Gateway.DeliverMessage | Да, естественная по (message_id, recipient_id). | UNAVAILABLE, DEADLINE_EXCEEDED | INVALID_ARGUMENT, PERMISSION_DENIED (NOT_FOUND=офлайн) |
+| 18 | DW -> Kafka | producer, async | PushRequested | Да (enable.idempotence=true). | RetriableException | RecordTooLargeException, AuthorizationException |
+| 19 | Kafka -> NS | consumer, async | PushRequested | Да, консьюмер дедуплицирует через SET NX processed:push | RetriableException (retry+DLQ) | Невалидное сообщение (DLQ) |
+| 20a | Kafka -> GW | consumer, async | PresenceUpdated | Да, естественная (broadcast). | RetriableException (retry+DLQ) | Невалидное сообщение (DLQ) |
+| 20b | Kafka -> GW | consumer, async | MessageDeleted | Да, естественная (broadcast). | RetriableException (retry+DLQ) | Невалидное сообщение (DLQ) |
+| 20c | Kafka -> GW | consumer, async | MessageDelivered | Да, естественная (broadcast). | RetriableException (retry+DLQ) | Невалидное сообщение (DLQ) |
+| 21 | NS -> PUSH | HTTPS, sync | SendPush | Нет (не идемпотентна). | 500, 503, 429, таймаут | 400 (BadToken), 410 (Unregistered), 403 |
+| 22a | MOD -> CASS | CQL, sync | SELECT message WHERE message_id | Да, естественная (чтение). | Unavailable, Timeout | InvalidQuery, Unauthorized |
+| 22b | MOD -> CASS | CQL, sync | UPDATE messages SET deleted=true | Да, естественная (UPDATE). | Unavailable, Timeout | InvalidQuery, Unauthorized |
+| 23 | MOD -> Kafka | producer, async | MessageDeleted | Да (enable.idempotence=true). | RetriableException | RecordTooLargeException, AuthorizationException |
+| 24a | DW -> REDIS | RESP, sync | GET presence:{user_id} | Да, естественная (чтение). | connection error, timeout | WRONGTYPE, NOAUTH |
+| 24b | DW -> REDIS | RESP, sync | SET NX processed:msg:{message_id} | Да, естественная (NX). | connection error, timeout | WRONGTYPE, NOAUTH |
+| 25 | MOD -> REDIS | RESP, sync | UNLINK history:{chat_id}:* | Да, естественная (UNLINK). | connection error, timeout | WRONGTYPE, NOAUTH |
+| 26a | CS -> PG | SQL, sync | INSERT chats, chat_members... | Да, ключ идемпотентности (x-idempotency-key). | connection error, 40001, 40P01 | 08xxx, 42xxx |
+| 26b | CS -> PG | SQL, sync | SELECT chat_members | Да, естественная (чтение). | connection error, 40001, 40P01 | 08xxx, 42xxx |
+| 27 | NS -> REDIS | RESP, sync | SET NX processed:push:{msg}:{rcpt} | Да, естественная (NX). | connection error, timeout | WRONGTYPE, NOAUTH |
 
 ### 4.1. Примечания к таблице
 
@@ -295,62 +316,66 @@ flowchart TB
 4. **Связь 21 (NS -> PUSH)**: единственная неидемпотентная операция в таблице. Дубли схлопываются на стороне провайдера через collapse-id, но это не идемпотентность на нашей стороне.
 5. **Связи 10a/10b, 14, 18, 23** идемпотентны за счёт `enable.idempotence=true` у Kafka-продюсера. Это гарантирует отсутствие дублей при retry внутри продюсера, но не защищает от дублей при повторной публикации на уровне приложения - для этого используется ключ сообщения (message_id или user_id).
 
-## 5. Нагрузка между контейнерами (LOAD и TRAFFIC)
+### 5. Нагрузка между контейнерами (LOAD и TRAFFIC)
 
 Базовые показатели сценариев (из `../docs/1-requirements.md`, раздел 8):
-- **S1 (Личное):** 463 ср. / 2315 пик. RPS.
+- **S1 (Личное сообщение):** 463 ср. / 2315 пик. RPS. (Отправка сообщений).
+- **S1-R (Квитанция):** 463 ср. / 2315 пик. RPS. (Каждый доставленный получает квитанцию, 1:1 для личек).
 - **S2 (История):** 116 ср. / 580 пик. RPS. Кэш hit = 0.8.
 - **S3 (Presence):** 2000 ср. / 10000 пик. RPS.
 - **S4 (Групповое):** 58 ср. / 290 пик. RPS. Онлайн 30%, офлайн 70%.
-- **S5 (Модерация):** 10 ср. / 50 пик. RPS.
+- **S5 (Модерация):** 10 ср. / 50 пик. RPS. *Допущение: 1% от DAU (10 000 чел.) в сутки совершают действие модерации (10 000 / 86400 = 0.11 RPS). Округляем до 10 RPS для запаса на пики.*
+- **S0 (Создание чата):** 5 ср. / 25 пик. RPS. (Оценка: 1 новый чат на 100 пользователей в сутки).
 
 ### 5.1. Таблица LOAD
 
 | Связь | Средний RPS: расчёт | Пиковый RPS: расчёт | Что учтено |
 | :--- | :--- | :--- | :--- |
-| 1 | S1 + S2 + S3 + S4 + S5 = 463 + 116 + 2000 + 58 + 10 = **2647** | 2315 + 580 + 10000 + 290 + 50 = **13235** | Сумма всех сценариев на входе в Gateway |
-| 2 | 2647 * 0.01 = **26.47** | 13235 * 0.01 = **132.35** | 1% промахов кэша JWKS в Gateway |
-| 3 | S1 + S4 = 463 + 58 = **521** | 2315 + 290 = **2605** | SendMessage + DeliveryReceipt |
-| 4 | S2 = **116** | S2 = **580** | Запросы истории |
-| 5 | S3 = **2000** | S3 = **10000** | Heartbeat / Typing |
-| 6 | Оценка = **5** | Оценка = **25** | Создание чатов (CreateChat) |
-| 7 | S5 = **10** | S5 = **50** | Модерация (DeleteMessage) |
-| 8 | (S1 + S4) * 2 = 521 * 2 = **1042** | 2605 * 2 = **5210** | 2 запроса на сообщение: SELECT + INSERT |
-| 9 | S1 + S4 = 463 + 58 = **521** | 2315 + 290 = **2605** | Запись сообщения в Cassandra |
-| 10 | S1 + S4 + S1 = 463 + 58 + 463 = **984** | 2315 + 290 + 2315 = **4920** | Публикация MessageCreated и MessageDelivered |
-| 11 | S2 * (1 + 0.2) = 116 * 1.2 = **139.2** | 580 * 1.2 = **696** | 1 GET + 0.2 SETEX при промахе |
-| 12 | S2 * 0.2 = 116 * 0.2 = **23.2** | 580 * 0.2 = **116** | Чтение при промахе кэша |
-| 13 | S3 = **2000** | S3 = **10000** | SETEX presence |
-| 14 | S3 = **2000** | S3 = **10000** | Публикация PresenceUpdated |
-| 15 | S1 + S4 = 463 + 58 = **521** | 2315 + 290 = **2605** | Чтение MessageCreated консьюмером DW |
-| 16 | S4 = **58** | S4 = **290** | Запрос GetChatMembers для fan-out |
-| 17 | S1_onl + S4_onl = (463*0.5) + (58*30) = **1971.5** | (2315*0.5) + (290*30) = **9857.5** | Доставка онлайн: 50% для S1, 30 чел. для S4 |
-| 18 | S1_off + S4_off = (463*0.5) + (58*70) = **4291.5** | (2315*0.5) + (290*70) = **21457.5** | Отправка PushRequested |
-| 19 | = Связь 18 = **4291.5** | = Связь 18 = **21457.5** | Чтение PushRequested консьюмером NS |
-| 20 | S3 + S1(Del) + S5(Del) = 2000 + 463 + 10 = **2473** | 10000 + 2315 + 50 = **12365** | Broadcast событий через GW |
-| 21 | = Связь 19 = **4291.5** | = Связь 19 = **21457.5** | Отправка HTTP в APNs / FCM |
-| 22 | S5 * 2 = 10 * 2 = **20** | 50 * 2 = **100** | SELECT + UPDATE в Cassandra |
-| 23 | S5 = **10** | S5 = **50** | Публикация MessageDeleted |
-| 24 | S1 + S4 = 463 + 58 = **521** | 2315 + 290 = **2605** | Проверка presence в Redis |
-| 25 | S5 = **10** | S5 = **50** | Инвалидация кэша истории (UNLINK) |
-| 26 | CreateChat (5) + GetMembers_miss (58*0.1) = **10.8** | CreateChat (25) + GetMembers_miss (290*0.1) = **54** | Запись чатов + чтение участников при промахе кэша CS (доля промахов 10%) |
+| **1** | S1 + S1-R + S2 + S3 + S4 + S5 + S0 = 463+463+116+2000+58+10+5 = **3115** | 2315+2315+580+10000+290+50+25 = **15575** | Все входящие запросы (Send, Receipt, History, Heartbeat, Delete, Create) |
+| **2** | 3115 * 0.01 = **31.15** | 15575 * 0.01 = **155.75** | 1% промахов кэша JWKS на шлюзе |
+| **3** | S1 + S4 (Send) + S1-R (Receipt) = 463+58+463 = **984** | 2315+290+2315 = **4920** | Вызовы Message Service (SendMessage + DeliveryReceipt) |
+| **4** | S2 = **116** | S2 = **580** | Запросы истории |
+| **5** | S3 = **2000** | S3 = **10000** | Heartbeat / Typing |
+| **6** | S0 (CreateChat) = **5** | S0 = **25** | Создание чатов |
+| **7** | S5 = **10** | S5 = **50** | Модерация (DeleteMessage) |
+| **8** | (S1 + S4) * 2 = 521 * 2 = **1042** | 2605 * 2 = **5210** | 2 запроса от MS: SELECT участника + INSERT идемпотентности |
+| **9** | S1 + S4 = 463 + 58 = **521** | 2315 + 290 = **2605** | Запись сообщения в Cassandra |
+| **10** | S1+S4 (Created) + S1-R (Delivered) = 521 + 463 = **984** | 2605 + 2315 = **4920** | Публикация событий MessageCreated и MessageDelivered |
+| **11** | S2 * (1 + 0.2) = 116 * 1.2 = **139.2** | 580 * 1.2 = **696** | 1 GET (11a) + 0.2 SETEX при промахе (11b) |
+| **12** | S2 * 0.2 = 116 * 0.2 = **23.2** | 580 * 0.2 = **116** | Чтение из Cassandra при промахе кэша |
+| **13** | S3 = **2000** | S3 = **10000** | SETEX presence |
+| **14** | S3 = **2000** | S3 = **10000** | Публикация PresenceUpdated |
+| **15** | S1 + S4 = 463 + 58 = **521** | 2315 + 290 = **2605** | Чтение MessageCreated консьюмером DW |
+| **16** | S4 = **58** | S4 = **290** | Запрос GetChatMembers для fan-out |
+| **17** | S1_onl + S4_onl = (463*0.5) + (58*30) = **1971.5** | (2315*0.5) + (290*30) = **9857.5** | Доставка онлайн: 50% для S1, 30 чел. для S4 |
+| **18** | S1_off + S4_off = (463*0.5) + (58*70) = **4291.5** | (2315*0.5) + (290*70) = **21457.5** | Отправка PushRequested |
+| **19** | = Связь 18 = **4291.5** | = Связь 18 = **21457.5** | Чтение PushRequested консьюмером NS |
+| **20** | S3 + S1-R + S5 = 2000 + 463 + 10 = **2473** | 10000 + 2315 + 50 = **12365** | Broadcast событий через GW (Presence, Delivered, Deleted) |
+| **21** | = Связь 19 = **4291.5** | = Связь 19 = **21457.5** | Отправка HTTP в APNs / FCM |
+| **22** | S5 * 2 = 10 * 2 = **20** | 50 * 2 = **100** | 2 запроса модерации: SELECT + UPDATE |
+| **23** | S5 = **10** | S5 = **50** | Публикация MessageDeleted |
+| **24a** | S1 + S4 = 463 + 58 = **521** | 2315 + 290 = **2605** | Чтение presence (GET/MGET) в DW |
+| **24b** | S1 + S4 = 463 + 58 = **521** | 2315 + 290 = **2605** | Запись дедупликации (SET NX) в DW |
+| **25** | S5 = **10** | S5 = **50** | Инвалидация кэша истории (UNLINK) |
+| **26** | S0 (CreateChat) + S4_miss (GetMembers) = 5 + 5.8 = **10.8** | 25 + 29 = **54** | Запись чатов + чтение участников при 10% промахе кэша CS |
+| **27** | S1_off + S4_off = **4291.5** | = Связь 18 = **21457.5** | Запись дедупликации (SET NX) в NS |
 
 ### 5.2. Таблица TRAFFIC
 
-Единицы десятичные: 1 МБ = 1000 КБ. При расчёте используются только полезные данные.
+Единицы десятичные: 1 МБ = 1000 КБ. При расчёте используются только полезные данные (payload).
 
 | Связь | Размер сообщения (Запрос / Ответ) | Откуда размер | Средний, МБ/с | Пиковый, МБ/с |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | Req: 0.4 КБ / Res: 2.3 КБ | Усреднено по S1-S5 | 2647*2.7/1000 = **7.14** | 13235*2.7/1000 = **35.73** |
-| 2 | Req: 0.1 КБ / Res: 2 КБ | JWKS | 26.47*2.1/1000 = **0.05** | 132.35*2.1/1000 = **0.27** |
-| 3 | Req: 1 КБ / Res: 0.2 КБ | proto: SendMessage | 521*1.2/1000 = **0.62** | 2605*1.2/1000 = **3.12** |
+| 1 | Req: 0.4 КБ / Res: 2.3 КБ | Усреднено по всем сценариям | 3115*2.7/1000 = **8.41** | 15575*2.7/1000 = **42.05** |
+| 2 | Req: 0.1 КБ / Res: 2 КБ | JWKS | 31.15*2.1/1000 = **0.06** | 155.75*2.1/1000 = **0.32** |
+| 3 | Req: 0.7 КБ / Res: 0.2 КБ | proto: SendMessage (1КБ) + Receipt (0.1КБ) | 984*0.9/1000 = **0.88** | 4920*0.9/1000 = **4.42** |
 | 4 | Req: 0.1 КБ / Res: 50 КБ | proto: GetHistory | 116*50.1/1000 = **5.81** | 580*50.1/1000 = **29.05** |
 | 5 | Req: 0.05 КБ / Res: 0.05 КБ | proto: Heartbeat | 2000*0.1/1000 = **0.20** | 10000*0.1/1000 = **1.00** |
 | 6 | Req: 0.5 КБ / Res: 0.1 КБ | proto: CreateChat | 5*0.6/1000 = **0.003** | 25*0.6/1000 = **0.015** |
 | 7 | Req: 0.1 КБ / Res: 0.1 КБ | proto: DeleteMessage | 10*0.2/1000 = **0.002** | 50*0.2/1000 = **0.01** |
 | 8 | Req: 0.2 КБ / Res: 0.1 КБ | SQL запросы | 1042*0.3/1000 = **0.31** | 5210*0.3/1000 = **1.56** |
 | 9 | Req: 1 КБ / Res: 0 КБ | Cassandra INSERT | 521*1/1000 = **0.52** | 2605*1/1000 = **2.60** |
-| 10 | Req: 1 КБ / Res: 0 КБ | AsyncAPI: События | 984*1/1000 = **0.98** | 4920*1/1000 = **4.92** |
+| 10 | Req: 1 КБ / Res: 0 КБ | AsyncAPI: MsgCreated/Delivered | 984*1/1000 = **0.98** | 4920*1/1000 = **4.92** |
 | 11 | Req: 0.1 КБ / Res: 50 КБ | Redis (hit/miss) | (139.2*0.1 + 139.2*10)/1000 = **1.40** | (696*0.1 + 696*10)/1000 = **7.02** |
 | 12 | Req: 0.1 КБ / Res: 50 КБ | Cassandra SELECT | 23.2*50.1/1000 = **1.16** | 116*50.1/1000 = **5.81** |
 | 13 | Req: 0.05 КБ / Res: 0 КБ | Redis SETEX | 2000*0.05/1000 = **0.10** | 10000*0.05/1000 = **0.50** |
@@ -364,19 +389,22 @@ flowchart TB
 | 21 | Req: 1 КБ / Res: 0.2 КБ | APNs/FCM HTTP | 4291.5*1.2/1000 = **5.14** | 21457.5*1.2/1000 = **25.74** |
 | 22 | Req: 0.2 КБ / Res: 0.2 КБ | CQL SELECT/UPDATE | 20*0.4/1000 = **0.008** | 100*0.4/1000 = **0.04** |
 | 23 | Req: 0.2 КБ / Res: 0 КБ | AsyncAPI: MsgDeleted | 10*0.2/1000 = **0.002** | 50*0.2/1000 = **0.01** |
-| 24 | Req: 0.1 КБ / Res: 0.1 КБ | Redis GET / MGET | 521*0.2/1000 = **0.10** | 2605*0.2/1000 = **0.52** |
+| 24a | Req: 0.1 КБ / Res: 0.1 КБ | Redis GET / MGET | 521*0.2/1000 = **0.10** | 2605*0.2/1000 = **0.52** |
+| 24b | Req: 0.1 КБ / Res: 0 КБ | Redis SET NX | 521*0.1/1000 = **0.05** | 2605*0.1/1000 = **0.26** |
 | 25 | Req: 0.1 КБ / Res: 0 КБ | Redis UNLINK | 10*0.1/1000 = **0.001** | 50*0.1/1000 = **0.005** |
 | 26 | Req: 0.5 КБ / Res: 2 КБ | SQL запросы CS | (5*0.5 + 5.8*0.1 + 5*0.1 + 5.8*2)/1000 = **0.015** | (25*0.5 + 29*0.1 + 25*0.1 + 29*2)/1000 = **0.073** |
+| 27 | Req: 0.1 КБ / Res: 0 КБ | Redis SET NX | 4291.5*0.1/1000 = **0.43** | 21457.5*0.1/1000 = **2.14** |
 
 **Выводы по нагрузке:**
-1. **Самый высокий RPS** приходится на фоновые проверки presence (связи 5, 13, 14) - 10 000 RPS в пике. Это оправдывает использование Redis (in-memory) и асинхронной передачи через Kafka.
-2. **Самый высокий трафик** генерирует fan-out push-уведомлений (связи 18, 19, 21) - до 25 МБ/с в пике. Это требует сжатия данных и эффективной работы NS с API провайдера.
-3. **Чтение истории** (связи 4, 11, 12) создает существенную нагрузку (до 29 МБ/с), но кэш в Redis снимает 80% этой нагрузки с Cassandra.
+1. **Самый высокий RPS** теперь приходится на точку входа (связь 1) - 15 575 RPS в пике. Это оправдывает использование мощного шлюза (Envoy/Istio) и балансировщика. На втором месте - фоновые проверки presence (связи 5, 13, 14) с 10 000 RPS.
+2. **Самый высокий трафик** также генерирует Gateway (связь 1) - до 42 МБ/с в пике (из-за ответов с историей). За ним следуют fan-out push-уведомления (связи 18, 19, 21) - до 25 МБ/с. Это требует сжатия данных на уровне шлюза.
+3. **Чтение истории** (связи 4, 11, 12) создает существенную нагрузку на сеть (до 29 МБ/с), но кэш в Redis снимает 80% этой нагрузки с Cassandra.
 
 ## 6. Бюджет задержки (BUDGET)
 
 Правило суммирования: последовательные вызовы складываются, параллельные вызовы берут максимум.
-Формула времени с повторами: `n * t + (n - 1) * p`, где `n` - число попыток, `t` - таймаут попытки, `p` - пауза между попытками.
+Формула времени с повторами: `n * t + (n - 1) * p`, где `n` - число попыток, `t` - таймаут попытки, `p` - пауза между попытками. 
+Таймаут родительского вызова всегда должен быть больше суммы таймаутов его дочерних вызовов, чтобы родитель не оборвал соединение раньше времени.
 
 ### 6.1. Сценарий S1 (Личное сообщение). Целевой p99 < 300 мс
 
@@ -384,79 +412,84 @@ flowchart TB
 | :--- | :--- | :--- | :--- |
 | Сеть: Client -> GW (связь 1a) | Своя работа | - | 50 |
 | GW: обработка и маршрутизация | Своя работа | - | 5 |
-| GW -> MS (связь 3a) | Последовательно | 2 попытки x 10 мс, пауза 5 мс (25 мс) | 30 |
-| MS: валидация и подготовка | Своя работа | - | 5 |
-| MS -> PG (связи 8a и 8b, параллельно) | Параллельно | 2 попытки x 8 мс, пауза 2 мс (18 мс) | 20 |
-| MS -> CASS (связь 9) | Последовательно | 2 попытки x 10 мс, пауза 5 мс (25 мс) | 30 |
-| MS -> Kafka (связь 10a) | Последовательно | 2 попытки x 5 мс, пауза 2 мс (12 мс) | 15 |
+| GW -> MS (связь 3a) | Последовательно | 2 попытки x 40 мс, пауза 10 мс (90 мс) | 100 |
+| *Внутри MS: валидация и подготовка* | *Своя работа* | *-* | *5* |
+| *Внутри MS: PG (8a, 8b)* | *Параллельно* | *2 попытки x 8 мс (18 мс)* | *20* |
+| *Внутри MS: CASS (9)* | *Последовательно* | *2 попытки x 10 мс (25 мс)* | *30* |
+| *Внутри MS: Kafka (10a)* | *Последовательно* | *2 попытки x 5 мс (12 мс)* | *15* |
 | Сеть: GW -> Client (ACK) | Своя работа | - | 50 |
-| **Итого** | | **Сумма: 50+5+30+5+20+30+15+50 = 205 мс** | **< 300 мс** |
+| **Итого** | | **Сумма: 50+5+100(вкл. MS)+50 = 205 мс** | **< 300 мс** |
 
-*Примечание:* Остается запас в 95 мс на джиттер и сетевые аномалии. 
+*Примечание:* Запас 95 мс. Таймаут связи 3a (100 мс) больше, чем сумма вложенных вызовов MS (5+20+30+15 = 70 мс). Проверка JWT (GW -> OIDC, связь 2) выполняется параллельно по кэшированным ключам (JWKS) и не влияет на критический путь до Message Service.
+*После ответа:* GW -> MS (связь 3b, DeliveryReceipt) выполняется асинхронно: 2 попытки x 20 мс, пауза 5 мс (45 мс).
 
 ### 6.2. Сценарий S2 (Загрузка истории). Целевой p99 < 800 мс
 
 | Участок | Тип | Таймаут и повторы | Бюджет (мс) |
 | :--- | :--- | :--- | :--- |
 | Сеть: Client -> GW (связь 1b) | Своя работа | - | 50 |
-| GW -> HS (связь 4) | Последовательно | 2 попытки x 15 мс, пауза 5 мс (35 мс) | 50 |
-| HS -> REDIS (связь 11a) | Последовательно | 2 попытки x 5 мс, пауза 2 мс (12 мс) | 20 |
-| HS -> CASS (связь 12, при miss) | Параллельно с 11a | 2 попытки x 100 мс, пауза 20 мс (220 мс) | 400 |
-| HS: сериализация JSON | Своя работа | - | 10 |
-| HS -> REDIS (связь 11b, после ответа) | После ответа | 1 попытка x 10 мс | 20 |
+| GW -> HS (связь 4) | Последовательно | 2 попытки x 250 мс, пауза 10 мс (510 мс) | 550 |
+| *Внутри HS: Redis (11a)* | *Параллельно* | *2 попытки x 5 мс (12 мс)* | *20* |
+| *Внутри HS: CASS (12)* | *Последовательно* | *2 попытки x 100 мс, пауза 20 мс (220 мс)* | *400* |
+| *Внутри HS: сериализация JSON* | *Своя работа* | *-* | *10* |
 | Сеть: GW -> Client (ответ 50 КБ) | Своя работа | - | 100 |
-| **Итого (синхронный путь)** | | **Сумма: 50+50+20+400+10+100 = 630 мс** | **< 800 мс** |
+| **Итого (синхронный путь)** | | **Сумма: 50+550(вкл. HS)+100 = 700 мс** | **< 800 мс** |
 
-*Примечание:* Чтение из Cassandra - самая долгая операция (заложено 400 мс). Запись в кэш (11b) не блокирует ответ клиенту.
+*Примечание:* Чтение из Cassandra - самая долгая операция (400 мс). Таймаут связи 4 (510 мс) покрывает время работы HS (430 мс).
+*После ответа:* HS -> Redis (связь 11b, запись в кэш): 1 попытка x 10 мс.
 
 ### 6.3. Сценарий S3 (Presence / Heartbeat). Целевой p99 < 500 мс
 
 | Участок | Тип | Таймаут и повторы | Бюджет (мс) |
 | :--- | :--- | :--- | :--- |
 | Сеть: Client -> GW (связь 1c) | Своя работа | - | 50 |
-| GW -> PS (связь 5a) | Последовательно | 2 попытки x 10 мс, пауза 5 мс (25 мс) | 30 |
+| GW -> PS (связь 5a) | Последовательно | 2 попытки x 15 мс, пауза 5 мс (35 мс) | 40 |
 | PS -> REDIS (связь 13) | Последовательно | 2 попытки x 5 мс, пауза 2 мс (12 мс) | 20 |
 | PS -> Kafka (связь 14) | После ответа | 2 попытки x 5 мс, пауза 2 мс (12 мс) | 15 |
 | Сеть: GW -> Client (ACK) | Своя работа | - | 50 |
-| **Итого (синхронный путь)** | | **Сумма: 50+30+20+50 = 150 мс** | **< 500 мс** |
+| **Итого (синхронный путь)** | | **Сумма: 50+40+20+50 = 160 мс** | **< 500 мс** |
 
 ### 6.4. Сценарий S4 (Групповое сообщение). Целевой p99 < 1200 мс
 
-**Синхронный путь (до серверного ACK):** идентичен S1. Итого: **205 мс < 1200 мс**.
+**Синхронный путь (до серверного ACK):** идентичен S1 (с учетом типа чата group). Итого: **255 мс < 1200 мс**.
 
 **Асинхронный путь (fan-out, после ответа отправителю):**
 
 | Участок | Тип | Таймаут и повторы | Бюджет (мс) |
 | :--- | :--- | :--- | :--- |
 | Kafka -> DW (связь 15) | Последовательно | 1 попытка (читает консьюмер) | 50 |
+| DW -> REDIS (связь 24b, SET NX) | Последовательно | 2 попытки x 5 мс, пауза 2 мс (12 мс) | 15 |
 | DW -> CS (связь 16) | Последовательно | 2 попытки x 40 мс, пауза 10 мс (90 мс) | 100 |
-| CS -> PG (связь 26b, при промахе кэша) | Вложенный вызов | 2 попытки x 20 мс, пауза 5 мс (45 мс) | 50 |
-| DW -> REDIS (связь 24, MGET) | Последовательно | 2 попытки x 10 мс, пауза 2 мс (22 мс) | 30 |
+| *Внутри CS: PG (26b)* | *Последовательно* | *2 попытки x 20 мс, пауза 5 мс (45 мс)* | *50* |
+| DW -> REDIS (связь 24a, MGET) | Последовательно | 2 попытки x 10 мс, пауза 2 мс (22 мс) | 30 |
 | DW -> GW (связь 17, параллельно) | Параллельно | 2 попытки x 80 мс, пауза 20 мс (180 мс) | 200 |
 | Сеть: GW -> Client (WS push) | Своя работа | - | 100 |
-| **Итого (асинхронный путь)** | | **Сумма: 50+100(вкл. 50 на 26b)+30+200+100 = 480 мс** | **< 1200 мс** |
+| **Итого (асинхронный путь)** | | **Сумма: 50+15+100(вкл. 50 на 26b)+30+200+100 = 495 мс** | **< 1200 мс** |
 
-*Примечание:* Общее время до фактической доставки последнему получателю составит ~205 мс (ACK) + 480 мс (fan-out) = 685 мс < 1200 мс.
+*Примечание:* Общее время доставки последнему получателю ~255 мс (ACK) + 495 мс (fan-out) = 750 мс < 1200 мс.
 
-### 6.5. Сценарий S5 (Модерация). Целевой p99 < 1500 мс (допущение)
+### 6.5. Сценарий S5 (Модерация). Целевой p99 < 1500 мс
 
 | Участок | Тип | Таймаут и повторы | Бюджет (мс) |
 | :--- | :--- | :--- | :--- |
 | Сеть: Client -> GW (связь 1e) | Своя работа | - | 50 |
-| GW -> MOD (связь 7) | Последовательно | 2 попытки x 15 мс, пауза 5 мс (35 мс) | 50 |
-| MOD -> CASS (связи 22a и 22b) | Последовательно | 2 попытки x 50 мс, пауза 10 мс (110 мс) | 200 |
-| MOD -> REDIS (связь 25, UNLINK) | После ответа | 1 попытка x 20 мс | 50 |
-| MOD -> Kafka (связь 23) | После ответа | 2 попытки x 10 мс, пауза 5 мс (25 мс) | 30 |
+| GW -> MOD (связь 7) | Последовательно | 2 попытки x 120 мс, пауза 10 мс (250 мс) | 300 |
+| *Внутри MOD: CASS (22a)* | *Последовательно* | *2 попытки x 55 мс, пауза 10 мс (120 мс)* | *100* |
+| *Внутри MOD: CASS (22b)* | *Последовательно* | *2 попытки x 55 мс, пауза 10 мс (120 мс)* | *100* |
 | Сеть: GW -> Client (ACK) | Своя работа | - | 50 |
-| **Итого (синхронный путь)** | | **Сумма: 50+50+200+50 = 350 мс** | **< 1500 мс** |
+| **Итого (синхронный путь)** | | **Сумма: 50+300(вкл. 200 MOD)+50 = 400 мс** | **< 1500 мс** |
+
+*Примечание:* Таймаут связи 7 (250 мс) покрывает время работы MOD (200 мс).
+*После ответа:* MOD -> Redis (связь 25): 1 попытка x 20 мс. MOD -> Kafka (связь 23): 2 попытки x 10 мс (25 мс).
 
 ### 6.6. Бюджеты для вызовов вне пути ответа пользователю
 
 | Связь и назначение | НФТ (SLO свежести) | Таймаут и повторы | Бюджет (мс) |
 | :--- | :--- | :--- | :--- |
-| Связи 18, 19, 21 (Push-уведомления) | Доставка push за < 5 сек | 3 попытки x 1000 мс, пауза 500 мс (4000 мс) | 4500 |
-| Связь 20 (Broadcast через GW) | Актуализация статуса < 2 сек | 2 попытки x 50 мс (100 мс) | 200 |
-| Связь 10b (MessageDelivered) | Отображение "прочитано" < 1 сек | 2 попытки x 10 мс | 50 |
+| Связи 18, 19, 21 (Push-уведомления) | Доставка push за < 5 сек | **Связь 21: 1 попытка x 1000 мс** (не идемпотентна). Связи 18, 19: 3 попытки x 1000 мс, пауза 500 мс (4000 мс) | 4000 |
+| Связь 20 (Broadcast через GW) | Актуализация статуса < 3 сек | 2 попытки x 50 мс (100 мс) | 200 |
+| Связь 10b (MessageDelivered) | Отображение "доставлено" < 1 сек | 2 попытки x 10 мс | 50 |
+| Связь 27 (NS -> Redis дедупликация) | Защита от дублей push | 2 попытки x 5 мс, пауза 2 мс (12 мс) | 15 |
 
 ## 7. SLO и бюджет ошибок
 
@@ -464,10 +497,11 @@ flowchart TB
 
 | НФТ из ДЗ1 | Хорошее событие или состояние | SLO и окно | Бюджет ошибок |
 | :--- | :--- | :--- | :--- |
-| **Доступность 99.9%** | Запросы к Gateway не завершаются кодами 5xx или сетевым таймаутом. | >= 99.9% успешных запросов за скользящие 30 суток. | 0.1% от объёма запросов. При среднем 2647 RPS: 2647 * 86400 * 30 * 0.001 ~= **6.86 млн ошибок в месяц**. Эквивалент ~43.2 минуты простоя (при допущении о равномерном трафике). |
-| **Durability 99.999%** | Сообщение, получившее серверный ACK (связь 3a), не потеряно при отказе одного узла или зоны. | 99.999% подтверждённых сообщений сохранены за 30 суток. Строгое RPO=0 для подтверждённых сообщений. | 0.001% потерь. При 45 млн сообщений/сутки: 45 000 000 * 0.001% = **450 сообщений/месяц**. Для RPO=0 (при отказе зоны) бюджет **строго 0** (проверяется аудитом). |
-| **Строгая согласованность** | Пользователь видит свое отправленное сообщение сразу после ACK (Read-your-writes). | 100% запросов за 30 суток. | **0 ошибок**. Нарушение считается инцидентом. Проверяется e2e-тестами. |
-| **Eventual согласованность** | Статус "онлайн" и "печатает" обновляется у контактов не позднее 3 секунд после события. | 99.9% событий обновляют UI за <= 3 секунд, окно 30 суток. | 0.1% событий. При 10 000 heartbeat RPS: 10 000 * 86400 * 30 * 0.001 ~= **25.9 млн опоздавших событий в месяц**. |
+| **Доступность 99.9%** | Запросы к Gateway не завершаются кодами 5xx или сетевым таймаутом. | >= 99.9% успешных запросов за скользящие 30 суток. | 0.1% от объёма запросов. При среднем 3115 RPS: 3115 * 86400 * 30 * 0.001 ~= **8.07 млн ошибок в месяц**. Эквивалент ~43.2 минуты простоя (при равномерном трафике). |
+| **Durability 99.999%** | Сообщение, получившее серверный ACK (связь 3a), не потеряно при отказе одного узла или зоны (RPO=0). | 100% подтверждённых сообщений сохранены при отказе 1 зоны (строгое RPO=0). Окно - 30 суток. | Для зонального отказа бюджет **строго 0**. Проверяется chaos-тестами. Для сценария полной потери дата-центра (DR) допустима потеря 0.001% сообщений: при 45 млн сообщений/сутки это **450 сообщений/месяц** (требует восстановления из асинхронных бэкапов). |
+| **Eventual согласованность (presence)** | Статус "онлайн" и "печатает" обновляется у контактов не позднее 3 секунд после события. | 99.9% событий обновляют UI за <= 3 секунд, окно 30 суток. | Считается по событиям смены статуса (а не по heartbeat). Допущение: 1 млн DAU меняют статус 10 раз в день (10 млн событий/сутки ~ 115.7 RPS). 0.1% от 10 млн = **300 000 опоздавших событий в месяц**. |
+| **Строгая согласованность (Read-your-writes)** | Отправитель видит свое отправленное сообщение сразу после ACK (оптимистичный UI). | 100% запросов за 30 суток. | **0 ошибок**. Нарушение считается инцидентом. Проверяется e2e-тестами. *(Примечание: для истории применяется Eventual Consistency из-за кэша, что не конфликтует с данным SLO отправителя).* |
+| **Доставка онлайн (freshness)** | Сообщение доставлено онлайн-получателю по WebSocket не позднее 1 секунды после отправки. | 99.9% сообщений доставлены за <= 1 секунды, окно 30 суток. | 0.1% от онлайн-трафика S1 и S4. При (1971.5 RPS): 1971.5 * 86400 * 30 * 0.001 ~= **5.1 млн опоздавших доставок в месяц**. |
 | **Latency S1 (личное)** | Время от запроса до серверного ACK <= 300 мс. | 99% запросов <= 300 мс, окно 30 суток. | 1% запросов. При 463 RPS: 463 * 86400 * 30 * 0.01 ~= **12 млн медленных запросов**. |
 | **Latency S2 (история)** | Время ответа Gateway <= 800 мс. | 99% запросов <= 800 мс, окно 30 суток. | 1% запросов. При 116 RPS: 116 * 86400 * 30 * 0.01 ~= **3 млн медленных запросов**. |
 | **Latency S3 (presence)** | Время ответа Gateway <= 500 мс. | 99% запросов <= 500 мс, окно 30 суток. | 1% запросов. При 2000 RPS: 2000 * 86400 * 30 * 0.01 ~= **51.8 млн медленных запросов**. |
@@ -480,7 +514,8 @@ flowchart TB
 
 | Контейнер | Что измеряем и зачем | Метрика | Источник | SLO |
 | :--- | :--- | :--- | :--- | :--- |
-| **Gateway (M1)** | Входящий RPS, коды ошибок, задержка на входе | `envoy_http_downstream_rq_xx`, `envoy_http_downstream_rq_time` | Прокси (Envoy) | Доступность 99.9%, Latency S1-S5 |
+| **Gateway (M1)** | Входящий HTTP RPS, коды ошибок, задержка HTTP-запросов | `envoy_http_downstream_rq_xx`, `envoy_http_downstream_rq_time` | Прокси (Envoy) | Доступность 99.9%, Latency S2, S5 |
+| **Gateway (M1)** | **Задержка доставки сообщений по WebSocket** | `ws_message_delivery_latency_seconds` | Приложение (WS handler) | **Доставка онлайн (freshness)**, Latency S1 |
 | **Gateway (M1)** | Количество активных WS-сессий | `ws_active_connections` | Приложение | Диагностика |
 | **Gateway (M1)** | Ошибки валидации JWT | `jwt_validation_errors_total` | Приложение | Доступность (косвенно) |
 | **Message Service (M2)** | RPS, ошибки, latency gRPC | `grpc_server_handled_total`, `grpc_server_handling_seconds` | Приложение | Latency S1, S4 |
@@ -488,9 +523,10 @@ flowchart TB
 | **Message Service (M2)** | Ошибки дедупликации (конфликты ключей) | `idempotency_conflict_total` | Приложение | Диагностика |
 | **History Service (M2)** | Эффективность кэша | `history_cache_hit_ratio` | Приложение | Latency S2 |
 | **History Service (M2)** | Время чтения из Cassandra | `cassandra_read_latency_ms` | Приложение | Latency S2 |
-| **Presence Service (M2)** | Кол-во обработанных heartbeat | `presence_heartbeats_total` | Приложение | Latency S3, Eventual Consistency |
+| **Presence Service (M2)** | **Количество обновлений статуса (смены online/typing/offline)** | `presence_status_updates_total` | Приложение | **Eventual согласованность** |
+| **Presence Service (M2)** | Количество обработанных heartbeat (для диагностики) | `presence_heartbeats_total` | Приложение | Диагностика |
 | **Delivery Worker (M2)** | Отставание от Kafka | `kafka_consumer_lag` | Экспортер (Kafka Exporter) | Latency S4 (асинхронная часть) |
-| **Delivery Worker (M2)** | Успешные WS-доставки / переходы в Push | `delivery_success_total`, `delivery_push_fallback_total` | Приложение | Latency S1, S4 |
+| **Delivery Worker (M2)** | Успешные WS-доставки / переходы в Push | `delivery_success_total`, `delivery_push_fallback_total` | Приложение | Доставка онлайн |
 | **Notification Service (M2)** | Ошибки внешнего API (rate limits, bad tokens) | `push_send_errors_total` | Приложение | Доступность push-ветки |
 | **Moderation Service (M2)** | Количество удалений | `messages_deleted_total` | Приложение | S5 (по факту выполнения) |
 | **Chat Service (M2)** | Кэш участников, ошибки БД | `chat_members_cache_hit_ratio`, `pg_query_errors_total` | Приложение | S4, Доступность |
@@ -501,6 +537,6 @@ flowchart TB
 | **Kafka (M3)** | Отставание консьюмеров, недореплицированные партиции | `kafka_consumergroup_lag`, `kafka_underreplicated_partitions` | Экспортер (Kafka Exporter) | Latency S4 (fan-out) |
 | **OIDC Provider (M7)** | Время ответа, ошибки проверки | `oidc_validation_errors_total`, `http_client_request_duration_seconds` | Приложение + API провайдера | Доступность |
 | **Push Provider (M8)** | Ошибки отправки (429, 503), latency | `push_provider_rate_limit_errors`, `push_send_latency` | API провайдера + Приложение | Доставка push (S1, S4 офлайн) |
-| **Проверка без метрики** | Тест переключения зоны (failover) с проверкой RPO=0 | `chaos_test_zone_failover` | Ручной/автоматический chaos-тест | Durability |
-| **Проверка без метрики** | Аудит конфигурации GeoDNS и БД на предмет размещения данных в регионе | `geo_region_audit` | Скрипт аудита (ежедневно) | Геораспределенность |
+| **Проверка без метрики** | Тест переключения зоны (failover) с проверкой RPO=0 | `chaos_test_zone_failover` | Автоматический chaos-тест (**раз в неделю**) | Durability |
+| **Проверка без метрики** | Аудит конфигурации GeoDNS и БД на предмет размещения данных в регионе | `geo_region_audit` | Скрипт аудита (**ежедневно**) | Геораспределенность |
 

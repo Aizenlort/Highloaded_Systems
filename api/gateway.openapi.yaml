@@ -76,6 +76,31 @@ paths:
         "503":
           $ref: '#/components/responses/ServiceUnavailable'
 
+  /messages/{message_id}/receipt:
+    post:
+      summary: Подтверждение доставки сообщения
+      operationId: deliveryReceipt
+      x-scenarios: [S1]
+      description: |
+        Вызывается клиентом-получателем (или его устройством) при получении сообщения. 
+        Публикует событие MessageDelivered для отправителя.
+      parameters:
+        - name: message_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Подтверждение принято
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
+
   /chats/{chat_id}/history:
     get:
       summary: Загрузить историю переписки
