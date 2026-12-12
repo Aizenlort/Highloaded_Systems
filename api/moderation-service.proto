@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package messenger.moderation.v1;
+
+option go_package = "github.com/messenger/api/moderation/v1;moderationv1";
+
+import "google/protobuf/empty.proto";
+
+// ModerationService - инструменты модератора: поиск и удаление сообщения по ID.
+// Вызывается из Gateway (связь 7 в C4-схеме).
+//
+// Сценарии: DeleteMessage - S5.
+service ModerationService {
+  // DeleteMessage помечает сообщение удалённым в Cassandra (связи 22a, 22b),
+  // инвалидирует кэш истории чата в Redis (связь 25) и публикует событие
+  // MessageDeleted в Kafka (связь 23). После этого Gateway рассылает
+  // MessageDeleted подписчикам чата через WS (связь 20b).
+  //
+  // Идемпотентность: естественная, UPDATE deleted=true - конечное состояние.
+  // Побочный эффект повтора - повторная публикация MessageDeleted и повторный
+  // DEL в Redis; консьюмеры дедуплицируют по message_id, DEL несуществующего
+  // ключа возвращает 0 и не является ошибкой.
+  //
+  // x-scenarios: [S5]
+  //
+  // Ошибки:
+  //   INVALID_ARGUMENT  - пустой message_id или reason
+  //   NOT_FOUND         - сообщение не существует (без повтора)
+  //   PERMISSION_DENIED - вызывающий не модератор (без повтора)
+  //   UNAVAILABLE       - повторять
+  //   DEADLINE_EXCEEDED - повторять
+  rpc DeleteMessage(DeleteMessageRequest) returns (google.protobuf.Empty);
+}
+
+message DeleteMessageRequest {
+  string message_id = 1;
+  string moderator_id = 2;
+  // Причина удаления для аудита. Пишется в лог модерации (вне схемы C4).
+  string reason = 3;
+}

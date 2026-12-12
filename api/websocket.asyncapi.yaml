@@ -1,0 +1,143 @@
+asyncapi: 2.6.0
+info:
+  title: Gateway WebSocket Interface
+  version: 1.0.0
+  description: |
+    Спецификация WebSocket-интерфейса для обмена сообщениями в реальном времени.
+    Клиент подключается к Gateway по протоколу WSS. Передача данных осуществляется 
+    с помощью JSON-фреймов. Это снижает накладные расходы на установку HTTP-соединений 
+    и позволяет серверу мгновенно пушить события клиенту.
+
+servers:
+  production:
+    url: wss://api.messenger.local/ws
+    protocol: wss
+    description: Production WebSocket Gateway
+
+channels:
+  /ws:
+    description: Основной канал для обмена событиями.
+    publish:
+      summary: Сообщения от клиента к серверу (Client -> Gateway)
+      operationId: clientToServerWs
+      message:
+        oneOf:
+          - $ref: '#/components/messages/SendMessageWs'
+          - $ref: '#/components/messages/HeartbeatWs'
+          - $ref: '#/components/messages/TypingIndicatorWs'
+    subscribe:
+      summary: Сообщения от сервера к клиенту (Gateway -> Client)
+      operationId: serverToClientWs
+      message:
+        oneOf:
+          - $ref: '#/components/messages/NewMessageWs'
+          - $ref: '#/components/messages/DeliveryReceiptWs'
+          - $ref: '#/components/messages/PresenceUpdatedWs'
+
+components:
+  messages:
+    SendMessageWs:
+      name: SendMessageWs
+      title: Отправка сообщения
+      x-scenarios: [S1, S4]
+      payload:
+        type: object
+        required: [action, client_msg_id, chat_id, text]
+        properties:
+          action:
+            type: string
+            const: send_message
+          client_msg_id:
+            type: string
+            format: uuid
+          chat_id:
+            type: string
+            format: uuid
+          text:
+            type: string
+
+    HeartbeatWs:
+      name: HeartbeatWs
+      title: Обновление статуса онлайн
+      x-scenarios: [S3]
+      payload:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: heartbeat
+
+    TypingIndicatorWs:
+      name: TypingIndicatorWs
+      title: Статус "печатает..."
+      x-scenarios: [S3]
+      payload:
+        type: object
+        required: [action, chat_id]
+        properties:
+          action:
+            type: string
+            const: typing
+          chat_id:
+            type: string
+            format: uuid
+
+    NewMessageWs:
+      name: NewMessageWs
+      title: Входящее сообщение
+      x-scenarios: [S1, S4]
+      payload:
+        type: object
+        required: [event, message_id, chat_id, sender_id, text]
+        properties:
+          event:
+            type: string
+            const: new_message
+          message_id:
+            type: string
+            format: uuid
+          chat_id:
+            type: string
+            format: uuid
+          sender_id:
+            type: string
+            format: uuid
+          text:
+            type: string
+
+    DeliveryReceiptWs:
+      name: DeliveryReceiptWs
+      title: Уведомление о доставке
+      x-scenarios: [S1]
+      payload:
+        type: object
+        required: [event, message_id, recipient_id]
+        properties:
+          event:
+            type: string
+            const: delivered
+          message_id:
+            type: string
+            format: uuid
+          recipient_id:
+            type: string
+            format: uuid
+
+    PresenceUpdatedWs:
+      name: PresenceUpdatedWs
+      title: Обновление статуса контакта
+      x-scenarios: [S3]
+      payload:
+        type: object
+        required: [event, user_id, state]
+        properties:
+          event:
+            type: string
+            const: presence_updated
+          user_id:
+            type: string
+            format: uuid
+          state:
+            type: string
+            enum: [online, typing, offline]

@@ -1,0 +1,201 @@
+asyncapi: 2.6.0
+info:
+  title: message-events
+  version: 1.0.0
+  description: |
+    Топик Kafka для событий жизненного цикла сообщений: создание, доставка
+    на устройство получателя, удаление модератором.
+
+    Продюсеры: Message Service (связи 10a, 10b), Moderation Service (связь 23).
+    Консьюмеры: Delivery Worker (связь 15), Gateway (связи 20b, 20c).
+
+    Партиционирование: ключ = chat_id. Гарантирует порядок событий для одного
+    чата и упрощает дедупликацию (created -> delivered -> deleted для одного
+    message_id всегда идут в одном порядке внутри партиции).
+
+    Семантика доставки: at-least-once. Дедупликация на консьюмере по
+    processed:msg:{message_id} в Redis (см. db/redis.md).
+  contact:
+    name: Messenger Team
+    email: team@messenger.local
+
+servers:
+  production:
+    url: kafka-broker:9092
+    protocol: kafka-secure
+    description: Kafka cluster, 3 брокера, RF=3, min.insync.replicas=2
+
+defaultContentType: application/json
+
+channels:
+  message-events:
+    description: |
+      События сообщений. Один топик на все типы событий, потому что:
+      - у всех событий общий ключ партиционирования (chat_id);
+      - общий консьюмер Delivery Worker обрабатывает created и deleted;
+      - порядок created -> deleted для одного сообщения удобнее гарантировать
+        в одной партиции, а не через межтопиковую синхронизацию.
+    publish:
+      summary: Публикация события о сообщении
+      operationId: publishMessageEvent
+      message:
+        oneOf:
+          - $ref: '#/components/messages/MessageCreated'
+          - $ref: '#/components/messages/MessageDelivered'
+          - $ref: '#/components/messages/MessageDeleted'
+    subscribe:
+      summary: Чтение событий о сообщениях
+      operationId: consumeMessageEvents
+      message:
+        oneOf:
+          - $ref: '#/components/messages/MessageCreated'
+          - $ref: '#/components/messages/MessageDelivered'
+          - $ref: '#/components/messages/MessageDeleted'
+
+components:
+  messages:
+    MessageCreated:
+      name: MessageCreated
+      title: Сообщение создано и сохранено
+      summary: |
+        Публикуется Message Service после успешной записи в Cassandra и
+        PostgreSQL (связи 8a, 8b, 9). Это событие - триггер для fan-out
+        в Delivery Worker.
+      contentType: application/json
+      x-scenarios: [S1, S4]
+      x-idempotency: |
+        Продюсер: enable.idempotence=true, ключ message_id.
+        Консьюмер (Delivery Worker): SET NX processed:msg:{message_id}.
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: chat_id (UUID)
+      payload:
+        $ref: '#/components/schemas/MessageCreatedPayload'
+
+    MessageDelivered:
+      name: MessageDelivered
+      title: Сообщение доставлено на устройство получателя
+      summary: |
+        Публикуется Message Service при получении DeliveryReceipt от
+        устройства получателя (связь 3b). Gateway пересылает событие
+        отправителю по WS (связь 20c).
+      contentType: application/json
+      x-scenarios: [S1]
+      x-idempotency: |
+        Продюсер: enable.idempotence=true, ключ message_id.
+        Дубли возможны при повторе DeliveryReceipt; Gateway дедуплицирует
+        по message_id + recipient_id (последнее состояние выигрывает).
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: chat_id (UUID)
+      payload:
+        $ref: '#/components/schemas/MessageDeliveredPayload'
+
+    MessageDeleted:
+      name: MessageDeleted
+      title: Сообщение удалено модератором
+      summary: |
+        Публикуется Moderation Service после UPDATE deleted=true в
+        Cassandra и инвалидации кэша истории в Redis (связи 22b, 25).
+        Gateway рассылает событие подписчикам чата (связь 20b).
+      contentType: application/json
+      x-scenarios: [S5]
+      x-idempotency: |
+        Продюсер: enable.idempotence=true, ключ message_id.
+        Дубли возможны при повторе DeleteMessage; консьюмеры
+        идемпотентны (broadcast конечного состояния deleted=true).
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: chat_id (UUID)
+      payload:
+        $ref: '#/components/schemas/MessageDeletedPayload'
+
+  schemas:
+    MessageCreatedPayload:
+      type: object
+      required: [event_id, event_type, occurred_at, message_id, chat_id, chat_type, sender_id, text]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+          description: Уникальный ID события (для дедупликации и трассировки)
+        event_type:
+          type: string
+          const: MessageCreated
+        occurred_at:
+          type: string
+          format: date-time
+        message_id:
+          type: string
+          format: uuid
+        chat_id:
+          type: string
+          format: uuid
+        chat_type:
+          type: string
+          enum: [personal, group]
+        sender_id:
+          type: string
+          format: uuid
+        text:
+          type: string
+          maxLength: 4096
+        client_msg_id:
+          type: string
+          format: uuid
+          description: Ключ идемпотентности, переданный клиентом
+
+    MessageDeliveredPayload:
+      type: object
+      required: [event_id, event_type, occurred_at, message_id, recipient_id]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        event_type:
+          type: string
+          const: MessageDelivered
+        occurred_at:
+          type: string
+          format: date-time
+        message_id:
+          type: string
+          format: uuid
+        chat_id:
+          type: string
+          format: uuid
+        recipient_id:
+          type: string
+          format: uuid
+
+    MessageDeletedPayload:
+      type: object
+      required: [event_id, event_type, occurred_at, message_id, chat_id, moderator_id]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        event_type:
+          type: string
+          const: MessageDeleted
+        occurred_at:
+          type: string
+          format: date-time
+        message_id:
+          type: string
+          format: uuid
+        chat_id:
+          type: string
+          format: uuid
+        moderator_id:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          description: Причина удаления для аудита
