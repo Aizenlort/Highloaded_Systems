@@ -1,0 +1,31 @@
+apiVersion: telemetry.istio.io/v1alpha1
+kind: Telemetry
+metadata:
+  name: ingressgateway-telemetry
+  namespace: istio-system
+spec:
+  selector:
+    matchLabels:
+      istio: ingressgateway
+  metrics:
+    - providers:
+        - name: prometheus
+      overrides:
+        - match:
+            metric: REQUEST_COUNT
+          tagOverrides:
+            url_path:
+              operation: UPSERT
+              value: "request.url_path"
+            request_method:
+              operation: UPSERT
+              value: "request.method"
+        - match:
+            metric: REQUEST_DURATION
+          tagOverrides:
+            url_path:
+              operation: UPSERT
+              value: "request.url_path"
+            request_method:
+              operation: UPSERT
+              value: "request.method"

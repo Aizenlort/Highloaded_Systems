@@ -1,0 +1,82 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: messenger-apps
+  namespace: argocd
+spec:
+  description: Messenger applications for dev and prod
+  sourceRepos:
+    - https://git.example.com/messenger/highloaded-systems.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: messenger
+    - server: https://prod.k8s.example.com
+      namespace: messenger
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Secret
+    - group: ""
+      kind: ServiceAccount
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+    - group: policy
+      kind: PodDisruptionBudget
+    - group: networking.istio.io
+      kind: VirtualService
+    - group: networking.istio.io
+      kind: DestinationRule
+    - group: networking.istio.io
+      kind: Gateway
+    - group: security.istio.io
+      kind: PeerAuthentication
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: messenger-monitoring
+  namespace: argocd
+spec:
+  description: Monitoring scrape configs and Prometheus rules
+  sourceRepos:
+    - https://git.example.com/messenger/highloaded-systems.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: monitoring
+    - server: https://prod.k8s.example.com
+      namespace: monitoring
+  namespaceResourceWhitelist:
+    - group: monitoring.coreos.com
+      kind: ServiceMonitor
+    - group: monitoring.coreos.com
+      kind: PodMonitor
+    - group: monitoring.coreos.com
+      kind: PrometheusRule
+  clusterResourceWhitelist: []
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: messenger-telemetry
+  namespace: argocd
+spec:
+  description: Istio Telemetry for ingress gateway
+  sourceRepos:
+    - https://git.example.com/messenger/highloaded-systems.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: istio-system
+    - server: https://prod.k8s.example.com
+      namespace: istio-system
+  namespaceResourceWhitelist:
+    - group: telemetry.istio.io
+      kind: Telemetry
+  clusterResourceWhitelist: []

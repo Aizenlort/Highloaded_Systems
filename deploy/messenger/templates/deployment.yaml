@@ -13,8 +13,10 @@ spec:
   template:
     metadata:
       annotations:
-        # 1. Istio: задержать запуск приложения, пока прокси не будет готов
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts": true}'
+        {{- if $.Values.global.istio.enabled }}
+        sidecar.istio.io/inject: "true"
+        {{- end }}
       labels:
         app: {{ $name }}
     spec:
@@ -22,7 +24,10 @@ spec:
         - name: {{ $name }}
           image: "{{ $.Values.global.imageRegistry }}/{{ $name }}:{{ $.Values.global.imageTag }}"
           ports:
-            - containerPort: {{ $svc.port }}
+            - name: {{ $svc.protocol }}
+              containerPort: {{ $svc.port }}
+            - name: http-metrics
+              containerPort: {{ $svc.metricsPort }}
           resources:
             {{- toYaml $svc.resources | nindent 12 }}
           readinessProbe:
@@ -38,9 +43,7 @@ spec:
           lifecycle:
             preStop:
               exec:
-                # 2. Istio: дать прокси время, чтобы завершить текущие запросы перед смертью
                 command: ["/bin/sh", "-c", "sleep 5"]
-      # 3. Отказоустойчивость: распределяем поды равномерно по зонам (в prod)
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone

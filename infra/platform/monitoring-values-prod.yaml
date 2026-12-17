@@ -3,6 +3,7 @@ crds:
 
 prometheus:
   prometheusSpec:
+    retention: 31d
     resources:
       requests:
         cpu: 2

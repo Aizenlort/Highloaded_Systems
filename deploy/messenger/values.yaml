@@ -1,10 +1,17 @@
 global:
   imageRegistry: "registry.example.com/messenger"
   imageTag: "1.0.0"
+  istio:
+    enabled: true
+    gatewaySelector:
+      istio: ingressgateway
+  metricsPort: 9099
 
 services:
   gateway:
+    protocol: http
     port: 8080
+    metricsPort: 9099
     replicas: 1
     resources:
       requests: { cpu: "500m", memory: "512Mi" }
@@ -19,7 +26,9 @@ services:
       minAvailable: 2
 
   message-service:
+    protocol: grpc
     port: 9090
+    metricsPort: 9099
     replicas: 1
     resources:
       requests: { cpu: "1", memory: "1Gi" }
@@ -34,7 +43,9 @@ services:
       minAvailable: 2
 
   presence-service:
+    protocol: grpc
     port: 9091
+    metricsPort: 9099
     replicas: 1
     resources:
       requests: { cpu: "200m", memory: "256Mi" }
@@ -49,7 +60,9 @@ services:
       minAvailable: 2
 
   history-service:
+    protocol: grpc
     port: 9092
+    metricsPort: 9099
     replicas: 1
     resources:
       requests: { cpu: "500m", memory: "512Mi" }
@@ -64,7 +77,9 @@ services:
       minAvailable: 2
 
   delivery-worker:
+    protocol: grpc
     port: 9093
+    metricsPort: 9099
     replicas: 1
     resources:
       requests: { cpu: "500m", memory: "512Mi" }
@@ -79,7 +94,9 @@ services:
       minAvailable: 2
 
   notification-service:
+    protocol: grpc
     port: 9094
+    metricsPort: 9099
     replicas: 1
     resources:
       requests: { cpu: "200m", memory: "256Mi" }
@@ -94,7 +111,9 @@ services:
       minAvailable: 2
 
   chat-service:
+    protocol: grpc
     port: 9095
+    metricsPort: 9099
     replicas: 2 # Фиксировано 2
     resources:
       requests: { cpu: "200m", memory: "256Mi" }
@@ -106,7 +125,9 @@ services:
       minAvailable: 1
 
   moderation-service:
+    protocol: grpc
     port: 9096
+    metricsPort: 9099
     replicas: 2 # Фиксировано 2
     resources:
       requests: { cpu: "200m", memory: "256Mi" }

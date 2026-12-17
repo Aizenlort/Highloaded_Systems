@@ -7,9 +7,12 @@ metadata:
     app: {{ $name }}
 spec:
   ports:
-    - port: {{ $svc.port }}
+    - name: {{ $svc.protocol }}
+      port: {{ $svc.port }}
       targetPort: {{ $svc.port }}
-      name: http
+    - name: http-metrics
+      port: {{ $svc.metricsPort }}
+      targetPort: {{ $svc.metricsPort }}
   selector:
     app: {{ $name }}
 ---

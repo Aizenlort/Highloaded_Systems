@@ -1,0 +1,69 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: messenger-sli-recording
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: messenger-sli-s1
+      interval: 30s
+      rules:
+        # Доступность S1 за полное окно 30 суток
+        - record: sli:s1_requests:increase_30d
+          expr: |
+            sum(
+              increase(
+                istio_requests_total{
+                  destination_service_name="gateway",
+                  destination_service_namespace="messenger",
+                  url_path=~"/chats/[^/]+/messages",
+                  request_method="POST"
+                }[30d]
+              )
+            )
+        - record: sli:s1_good_requests:increase_30d
+          expr: |
+            sum(
+              increase(
+                istio_requests_total{
+                  destination_service_name="gateway",
+                  destination_service_namespace="messenger",
+                  url_path=~"/chats/[^/]+/messages",
+                  request_method="POST",
+                  response_code!~"5.."
+                }[30d]
+              )
+            )
+        - record: sli:s1_availability:ratio_30d
+          expr: sli:s1_good_requests:increase_30d / sli:s1_requests:increase_30d
+
+        # Задержка S1 за полное окно 30 суток (бакет 250 мс - ближайший меньший к 300 мс)
+        - record: sli:s1_latency_good:increase_30d
+          expr: |
+            sum(
+              increase(
+                istio_request_duration_milliseconds_bucket{
+                  destination_service_name="gateway",
+                  destination_service_namespace="messenger",
+                  url_path=~"/chats/[^/]+/messages",
+                  request_method="POST",
+                  le="250"
+                }[30d]
+              )
+            )
+        - record: sli:s1_latency_total:increase_30d
+          expr: |
+            sum(
+              increase(
+                istio_request_duration_milliseconds_count{
+                  destination_service_name="gateway",
+                  destination_service_namespace="messenger",
+                  url_path=~"/chats/[^/]+/messages",
+                  request_method="POST"
+                }[30d]
+              )
+            )
+        - record: sli:s1_latency_good:ratio_30d
+          expr: sli:s1_latency_good:increase_30d / sli:s1_latency_total:increase_30d
