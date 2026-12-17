@@ -1,0 +1,19 @@
+crds:
+  enabled: true
+
+prometheus:
+  prometheusSpec:
+    retention: 31d
+    resources:
+      requests:
+        cpu: 2
+        memory: 8Gi
+      limits:
+        cpu: 4
+        memory: 16Gi
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          resources:
+            requests:
+              storage: 100Gi
