@@ -33,6 +33,7 @@ channels:
           - $ref: '#/components/messages/NewMessageWs'
           - $ref: '#/components/messages/DeliveryReceiptWs'
           - $ref: '#/components/messages/PresenceUpdatedWs'
+          - $ref: '#/components/messages/MessageDeletedWs'
 
 components:
   messages:
@@ -141,3 +142,26 @@ components:
           state:
             type: string
             enum: [online, typing, offline]
+
+    MessageDeletedWs:
+      name: MessageDeletedWs
+      title: Удаление сообщения модератором
+      x-scenarios: [S5]
+      payload:
+        type: object
+        required: [event, message_id, chat_id]
+        properties:
+          event:
+            type: string
+            const: message_deleted
+          message_id:
+            type: string
+            format: uuid
+          chat_id:
+            type: string
+            format: uuid
+          moderator_id:
+            type: string
+            format: uuid
+          reason:
+            type: string
