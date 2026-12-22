@@ -22,7 +22,6 @@ resource "yandex_kubernetes_cluster" "k8s_cluster" {
 }
 
 resource "yandex_kubernetes_node_group" "k8s_nodes" {
-  # Создаем отдельную группу узлов для каждой зоны из списка var.zones
   count      = length(var.zones)
   cluster_id = yandex_kubernetes_cluster.k8s_cluster.id
   name       = "messenger-${var.env_name}-nodes-${var.zones[count.index]}"
@@ -31,21 +30,22 @@ resource "yandex_kubernetes_node_group" "k8s_nodes" {
   instance_template {
     platform_id = "standard-v3"
     resources {
-      memory = 16 # 16 ГБ RAM на узел (согласно расчетам)
-      cores  = 4  # 4 vCPU на узел
+      memory = var.node_memory
+      cores  = var.node_cores
     }
     boot_disk {
       type = "network-ssd"
-      size = 50
+      size = var.node_disk_size
     }
     network_interface {
       subnet_ids = [yandex_vpc_subnet.k8s_subnet[count.index].id]
+      security_group_ids = [yandex_vpc_security_group.k8s_sg.id]
     }
   }
 
   scale_policy {
     fixed_scale {
-      size = 1 # 1 узел в каждой зоне (в prod будет 3 узла, в dev - 1)
+      size = var.nodes_per_zone
     }
   }
 }

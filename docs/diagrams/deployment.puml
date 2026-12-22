@@ -5,53 +5,83 @@ title Deployment Diagram for Messenger System (prod)
 
 Deployment_Node(cloud, "Yandex Cloud (Region: ru-central1)", "Cloud Provider") {
 
-    Deployment_Node(lb, "Cloud Load Balancer", "Yandex ALB (created by Istio)") {
-        Container(gw_lb, "Ingress Gateway Service", "Kubernetes LoadBalancer")
+    Deployment_Node(lb, "Cloud Load Balancer", "Yandex NLB (created by CCM on Service type=LoadBalancer)") {
+        Container(gw_lb, "Ingress Gateway Service (istio-ingressgateway)", "type=LoadBalancer, static IP from yandex_vpc_address")
     }
 
     Deployment_Node(az1, "Availability Zone A (ru-central1-a)", "Zone") {
-        Deployment_Node(k8s_az1, "Kubernetes Cluster (Worker Nodes)", "K8s") {
-            Deployment_Node(gw_pod_1, "Gateway Pods (x3)", "Istio + App")
-            Deployment_Node(ms_pod_1, "Message Svc Pods (x2)", "Istio + App")
-            Deployment_Node(app_pods_1, "Other Services (PS, HS, DW, NS, CS, MOD)", "Istio + App")
-            Deployment_Node(cass_1, "Cassandra Node 1", "StatefulSet")
-            Deployment_Node(kafka_1, "Kafka Broker 1", "Strimzi")
+        Deployment_Node(k8s_az1, "Kubernetes Worker Nodes (x4)", "standard-v3: 16 vCPU / 64 GiB / 100 GiB boot") {
+            Deployment_Node(gw_pod_1, "Gateway Pods (x8 max)", "Istio + App, 1 CPU/1 GiB req")
+            Deployment_Node(ms_pod_1, "Message Service Pods (x5 max +1 canary)", "Istio + App, 1 CPU/1 GiB req")
+            Deployment_Node(presence_pod_1, "Presence Pods (x4 max)", "Istio + App, 0.2 CPU/256 MiB req")
+            Deployment_Node(history_pod_1, "History Pods (x3 max)", "Istio + App, 0.5 CPU/512 MiB req")
+            Deployment_Node(dw_pod_1, "Delivery Worker Pods (x9 max)", "Istio + App, 1 CPU/1 GiB req")
+            Deployment_Node(ns_pod_1, "Notification Pods (x5 max)", "Istio + App, 0.2 CPU/256 MiB req")
+            Deployment_Node(chatmod_pod_1, "Chat + Moderation Pods (2 total fixed)", "Istio + App, 0.2 CPU/256 MiB req")
+            Deployment_Node(cass_1, "Cassandra Node 1", "StatefulSet, 2 CPU/8 GiB, 2 TiB SSD")
+            Deployment_Node(kafka_1, "Kafka Broker 1", "StatefulSet (bitnami/kafka), 1 CPU/4 GiB, 4 TiB SSD")
+            Deployment_Node(platform_1, "Istio Control Plane + Monitoring", "istiod, kube-prometheus-stack")
         }
-        Deployment_Node(pg_az1, "Managed PostgreSQL Master", "Yandex MDB")
-        Deployment_Node(redis_az1, "Managed Redis Master", "Yandex MDB")
+        Deployment_Node(pg_az1, "Managed PostgreSQL Master", "Yandex MDB, s2.medium: 4 vCPU/16 GiB, 100 GiB SSD")
+        Deployment_Node(redis_az1, "Managed Redis Master", "Yandex MDB, s2.medium: 4 vCPU/16 GiB, 50 GiB RAM")
     }
 
     Deployment_Node(az2, "Availability Zone B (ru-central1-b)", "Zone") {
-        Deployment_Node(k8s_az2, "Kubernetes Cluster (Worker Nodes)", "K8s") {
-            Deployment_Node(gw_pod_2, "Gateway Pods (x2)", "Istio + App")
-            Deployment_Node(ms_pod_2, "Message Svc Pods (x2)", "Istio + App")
-            Deployment_Node(app_pods_2, "Other Services (PS, HS, DW, NS, CS, MOD)", "Istio + App")
-            Deployment_Node(cass_2, "Cassandra Node 2", "StatefulSet")
-            Deployment_Node(kafka_2, "Kafka Broker 2", "Strimzi")
+        Deployment_Node(k8s_az2, "Kubernetes Worker Nodes (x4)", "standard-v3: 16 vCPU / 64 GiB / 100 GiB boot") {
+            Deployment_Node(gw_pod_2, "Gateway Pods (x8 max)", "Istio + App")
+            Deployment_Node(ms_pod_2, "Message Service Pods (x5 max)", "Istio + App")
+            Deployment_Node(presence_pod_2, "Presence Pods (x3 max)", "Istio + App")
+            Deployment_Node(history_pod_2, "History Pods (x3 max)", "Istio + App")
+            Deployment_Node(dw_pod_2, "Delivery Worker Pods (x8 max)", "Istio + App")
+            Deployment_Node(ns_pod_2, "Notification Pods (x5 max)", "Istio + App")
+            Deployment_Node(chatmod_pod_2, "Chat + Moderation Pods (shared)", "Istio + App")
+            Deployment_Node(cass_2, "Cassandra Node 2", "StatefulSet, 2 CPU/8 GiB, 2 TiB SSD")
+            Deployment_Node(kafka_2, "Kafka Broker 2", "StatefulSet (bitnami/kafka), 1 CPU/4 GiB, 4 TiB SSD")
+            Deployment_Node(platform_2, "Istio Control Plane + Monitoring", "istiod")
         }
-        Deployment_Node(pg_az2, "Managed PostgreSQL Replica", "Yandex MDB")
-        Deployment_Node(redis_az2, "Managed Redis Replica", "Yandex MDB")
+        Deployment_Node(pg_az2, "Managed PostgreSQL Synchronous Replica", "Yandex MDB, s2.medium: 4 vCPU/16 GiB, 100 GiB SSD")
+        Deployment_Node(redis_az2, "Managed Redis Replica", "Yandex MDB, s2.medium: 4 vCPU/16 GiB, 50 GiB RAM")
     }
 
-    Deployment_Node(az3, "Availability Zone C (ru-central1-c)", "Zone") {
-        Deployment_Node(k8s_az3, "Kubernetes Cluster (Worker Nodes)", "K8s") {
-            Deployment_Node(gw_pod_3, "Gateway Pods (x2)", "Istio + App")
-            Deployment_Node(ms_pod_3, "Message Svc Pods (x2)", "Istio + App")
-            Deployment_Node(app_pods_3, "Other Services (PS, HS, DW, NS, CS, MOD)", "Istio + App")
-            Deployment_Node(cass_3, "Cassandra Node 3", "StatefulSet")
-            Deployment_Node(kafka_3, "Kafka Broker 3", "Strimzi")
+    Deployment_Node(az3, "Availability Zone D (ru-central1-d)", "Zone") {
+        Deployment_Node(k8s_az3, "Kubernetes Worker Nodes (x4)", "standard-v3: 16 vCPU / 64 GiB / 100 GiB boot") {
+            Deployment_Node(gw_pod_3, "Gateway Pods (x8 max)", "Istio + App")
+            Deployment_Node(ms_pod_3, "Message Service Pods (x5 max)", "Istio + App")
+            Deployment_Node(presence_pod_3, "Presence Pods (x3 max)", "Istio + App")
+            Deployment_Node(history_pod_3, "History Pods (x2 max)", "Istio + App")
+            Deployment_Node(dw_pod_3, "Delivery Worker Pods (x8 max)", "Istio + App")
+            Deployment_Node(ns_pod_3, "Notification Pods (x5 max)", "Istio + App")
+            Deployment_Node(chatmod_pod_3, "Chat + Moderation Pods (shared)", "Istio + App")
+            Deployment_Node(cass_3, "Cassandra Node 3", "StatefulSet, 2 CPU/8 GiB, 2 TiB SSD")
+            Deployment_Node(kafka_3, "Kafka Broker 3", "StatefulSet (bitnami/kafka), 1 CPU/4 GiB, 4 TiB SSD")
+            Deployment_Node(platform_3, "Istio Control Plane + Monitoring", "istiod")
         }
-        Deployment_Node(pg_az3, "Managed PostgreSQL Replica", "Yandex MDB")
-        Deployment_Node(redis_az3, "Managed Redis Replica", "Yandex MDB")
     }
 }
 
-Rel(gw_lb, gw_pod_1, "Routes traffic to")
-Rel(gw_lb, gw_pod_2, "Routes traffic to")
-Rel(gw_lb, gw_pod_3, "Routes traffic to")
-Rel(ms_pod_1, pg_az1, "Writes / Reads")
-Rel(ms_pod_1, cass_1, "Writes messages")
-Rel(app_pods_1, redis_az1, "Cache / Presence")
-Rel(app_pods_1, kafka_1, "Publish / Consume")
+Rel(gw_lb, gw_pod_1, "Routes traffic (80/443, SG k8s_sg)")
+Rel(gw_lb, gw_pod_2, "Routes traffic")
+Rel(gw_lb, gw_pod_3, "Routes traffic")
+
+Rel(ms_pod_1, pg_az1, "Writes/Reads (6432)")
+Rel(ms_pod_1, cass_1, "Writes messages (9042)")
+Rel(ms_pod_1, kafka_1, "Publish events (9092)")
+Rel(presence_pod_1, redis_az1, "Presence/cache (6379)")
+Rel(dw_pod_1, kafka_1, "Consume/Publish")
+Rel(app_pods_1, cass_1, "History/Moderation read")
+Rel(platform_1, gw_pod_1, "mTLS, metrics scrape")
+Rel(pg_az1, pg_az2, "Sync replication")
+Rel(redis_az1, redis_az2, "Replication")
+
+note right of cloud
+  Notes:
+  - Replicas shown = HPA max per zone (prod). Base replicas: Gateway 7, Message 6, Presence 5, History 4, Delivery 6, Notification 8, Chat+Moderation 2+2 (fixed).
+  - Topology: 3 zones x 4 nodes = 12 workers, standard-v3 16 vCPU / 64 GiB / 100 GiB boot.
+  - Managed PostgreSQL: 1 master (AZ A) + 1 synchronous replica (AZ B).
+  - Managed Redis: 1 master (AZ A) + 1 replica (AZ B).
+  - Cassandra: StatefulSet 3 pods, 1 per zone, 2 TiB SSD each.
+  - Kafka: StatefulSet 3 pods, 1 per zone, 4 TiB SSD each.
+  - Load balancer created by Yandex CCM from Service type=LoadBalancer; external IP from yandex_vpc_address.
+end note
 
 @enduml

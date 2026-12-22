@@ -13,3 +13,9 @@ variable "monitoring_values_file" {
   description = "Path to the monitoring values file"
   type        = string
 }
+
+variable "lb_ip" {
+  description = "Static external IP for Istio ingress gateway"
+  type        = string
+  default     = "198.51.100.10"
+}

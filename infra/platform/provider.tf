@@ -1,4 +1,6 @@
 terraform {
+  backend "s3" {}
+
   required_providers {
     helm = {
       source  = "hashicorp/helm"
@@ -11,8 +13,6 @@ terraform {
   }
 }
 
-# Для валидации мы используем путь к kubeconfig по умолчанию.
-# В реальном проекте здесь были бы данные из кластера Yandex Cloud.
 provider "helm" {
   kubernetes {
     config_path = var.kubeconfig_path

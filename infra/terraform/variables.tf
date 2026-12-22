@@ -41,3 +41,27 @@ variable "redis_disk_size" {
   description = "Redis disk size in GB"
   type        = number
 }
+
+variable "nodes_per_zone" {
+  description = "Number of worker nodes in each availability zone"
+  type        = number
+  default     = 4
+}
+
+variable "node_cores" {
+  description = "vCPU per worker node"
+  type        = number
+  default     = 16
+}
+
+variable "node_memory" {
+  description = "RAM per worker node in GB"
+  type        = number
+  default     = 64
+}
+
+variable "node_disk_size" {
+  description = "Boot disk size per worker node in GB"
+  type        = number
+  default     = 100
+}

@@ -7,16 +7,16 @@ services:
     port: 8080
     replicas: 1
     resources:
-      requests: { cpu: "500m", memory: "512Mi" }
-      limits: { cpu: "1000m", memory: "1Gi" }
+      requests: { cpu: "1", memory: "1Gi" }
+      limits: { cpu: "2", memory: "2Gi" }
     hpa:
       enabled: false
       minReplicas: 3
-      maxReplicas: 15
+      maxReplicas: 24
       targetCPU: 70
     pdb:
       enabled: false
-      minAvailable: 2
+      maxUnavailable: 1
 
   message-service:
     port: 9090
@@ -27,11 +27,11 @@ services:
     hpa:
       enabled: false
       minReplicas: 3
-      maxReplicas: 12
+      maxReplicas: 15
       targetCPU: 75
     pdb:
       enabled: false
-      minAvailable: 2
+      maxUnavailable: 1
 
   presence-service:
     port: 9091
@@ -46,7 +46,7 @@ services:
       targetCPU: 70
     pdb:
       enabled: false
-      minAvailable: 2
+      maxUnavailable: 1
 
   history-service:
     port: 9092
@@ -61,22 +61,22 @@ services:
       targetCPU: 70
     pdb:
       enabled: false
-      minAvailable: 2
+      maxUnavailable: 1
 
   delivery-worker:
     port: 9093
     replicas: 1
     resources:
-      requests: { cpu: "500m", memory: "512Mi" }
-      limits: { cpu: "1000m", memory: "1Gi" }
+      requests: { cpu: "1", memory: "1Gi" }
+      limits: { cpu: "2", memory: "2Gi" }
     hpa:
       enabled: false
       minReplicas: 3
-      maxReplicas: 12
-      targetCPU: 80
+      maxReplicas: 25
+      targetCPU: 70
     pdb:
       enabled: false
-      minAvailable: 2
+      maxUnavailable: 1
 
   notification-service:
     port: 9094
@@ -91,11 +91,11 @@ services:
       targetCPU: 80
     pdb:
       enabled: false
-      minAvailable: 2
+      maxUnavailable: 1
 
   chat-service:
     port: 9095
-    replicas: 2 # Фиксировано 2
+    replicas: 2
     resources:
       requests: { cpu: "200m", memory: "256Mi" }
       limits: { cpu: "500m", memory: "512Mi" }
@@ -103,11 +103,11 @@ services:
       enabled: false
     pdb:
       enabled: false
-      minAvailable: 1
+      maxUnavailable: 1
 
   moderation-service:
     port: 9096
-    replicas: 2 # Фиксировано 2
+    replicas: 2
     resources:
       requests: { cpu: "200m", memory: "256Mi" }
       limits: { cpu: "500m", memory: "512Mi" }
@@ -115,4 +115,4 @@ services:
       enabled: false
     pdb:
       enabled: false
-      minAvailable: 1
+      maxUnavailable: 1

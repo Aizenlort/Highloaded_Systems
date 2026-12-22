@@ -28,5 +28,15 @@ resource "helm_release" "istio_gateway" {
   version    = "1.22.0"
   namespace  = "istio-system"
 
+  set {
+    name  = "service.annotations.yandex\\.cloud/load-balancer-ip"
+    value = var.lb_ip
+  }
+
+  set {
+    name  = "service.type"
+    value = "LoadBalancer"
+  }
+
   depends_on = [helm_release.istiod]
 }

@@ -1,3 +1,7 @@
-bucket = "messenger-tfstate-dev"
-key    = "platform.tfstate"
-region = "ru-central1"
+endpoint                    = "https://storage.yandexcloud.net"
+bucket                      = "messenger-tfstate-dev"
+region                      = "ru-central1"
+key                         = "platform.tfstate"
+skip_region_validation      = true
+skip_credentials_validation = true
+use_lockfile                = true

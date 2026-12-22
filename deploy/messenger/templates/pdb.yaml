@@ -5,7 +5,7 @@ kind: PodDisruptionBudget
 metadata:
   name: {{ $name }}
 spec:
-  minAvailable: {{ $svc.pdb.minAvailable }}
+  maxUnavailable: {{ $svc.pdb.maxUnavailable | default 1 }}
   selector:
     matchLabels:
       app: {{ $name }}

@@ -2,11 +2,12 @@ resource "yandex_mdb_postgresql_cluster" "pg" {
   name        = "messenger-${var.env_name}-pg"
   environment = var.env_name == "prod" ? "PRODUCTION" : "PRESTABLE"
   network_id  = yandex_vpc_network.k8s_network.id
+  security_group_ids = [yandex_vpc_security_group.mdb_sg.id]
 
   config {
     version = "16"
     resources {
-      resource_preset_id = "s2.micro"
+      resource_preset_id = var.env_name == "prod" ? "s2.medium" : "s2.micro"
       disk_size          = var.pg_disk_size
       disk_type_id       = "network-ssd"
     }
@@ -26,6 +27,7 @@ resource "yandex_mdb_redis_cluster" "redis" {
   environment = var.env_name == "prod" ? "PRODUCTION" : "PRESTABLE"
   network_id  = yandex_vpc_network.k8s_network.id
   sharded     = false
+  security_group_ids = [yandex_vpc_security_group.mdb_sg.id]
 
   config {
     version  = "7.0"
@@ -33,7 +35,7 @@ resource "yandex_mdb_redis_cluster" "redis" {
   }
 
   resources {
-    resource_preset_id = "s2.micro"
+    resource_preset_id = var.env_name == "prod" ? "s2.medium" : "s2.micro"
     disk_size          = var.redis_disk_size
   }
 
