@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+package messenger.gateway.v1;
+
+option go_package = "github.com/messenger/api/gateway/v1;gatewayv1";
+
+import "google/protobuf/timestamp.proto";
+
+// GatewayService - внутренний интерфейс шлюза, который используется
+// Delivery Worker для отправки сообщений онлайн-получателям по WebSocket.
+// Вызывается из Delivery Worker (связь 17 в C4-схеме).
+//
+// Сценарии (см. docs/2-architecture.md, раздел 4):
+//   DeliverMessage - S1 (личное сообщение), S4 (fan-out группового сообщения)
+//
+// Важно: Gateway не знает, онлайн ли получатель на конкретном инстансе.
+// Если получатель отключён, Gateway возвращает NOT_FOUND, и Delivery Worker
+// переводит его в офлайн-ветку (связь 18, PushRequested). Повтор на NOT_FOUND
+// не выполняется.
+service GatewayService {
+  // DeliverMessage отправляет сообщение в активную WebSocket-сессию получателя.
+  //
+  // Идемпотентность: естественная по (message_id, recipient_id). Клиент
+  // дедуплицирует по message_id. Побочный эффект повтора - возможный дубль
+  // в WS-канале, если клиент не дедуплицирует; это ответственность клиента,
+  // но в контракте фиксируется явно.
+  //
+  // x-scenarios: [S1, S4]
+  //
+  // Ошибки:
+  //   INVALID_ARGUMENT  - пустой message_id или recipient_id
+  //   NOT_FOUND         - у получателя нет активной WS-сессии на этом инстансе;
+  //                       НЕ повторять, перевести в офлайн-ветку
+  //   PERMISSION_DENIED - получатель не является участником чата (защита от
+  //                       ошибок fan-out)
+  //   UNAVAILABLE       - инстанс Gateway недоступен (повторять с backoff)
+  //   DEADLINE_EXCEEDED - таймаут (повторять)
+  //
+  // Коды для повтора: UNAVAILABLE, DEADLINE_EXCEEDED.
+  // Коды без повтора: INVALID_ARGUMENT, NOT_FOUND, PERMISSION_DENIED.
+  rpc DeliverMessage(DeliverMessageRequest) returns (DeliverMessageResponse);
+}
+
+message DeliverMessageRequest {
+  string message_id = 1;
+  string chat_id = 2;
+  string sender_id = 3;
+  string recipient_id = 4;
+  string text = 5;
+  google.protobuf.Timestamp server_timestamp = 6;
+}
+
+message DeliverMessageResponse {
+  // Пустой ответ. Delivery Worker не ждёт результата для пользователя A.
+}
