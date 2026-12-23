@@ -1,0 +1,306 @@
+{{- if .Values.global.istio.enabled }}
+# Входной трафик: Client -> Gateway (связь 1). Повторы у клиента, в Istio attempts: 0.
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: ingress-to-gateway
+spec:
+  hosts:
+    - "*"
+  gateways:
+    - messenger-gateway
+  http:
+    - name: s1-send-message
+      match:
+        - uri:
+            regex: "/v1/chats/[^/]+/messages"
+          method:
+            exact: POST
+      route:
+        - destination:
+            host: gateway
+            port:
+              number: {{ .Values.services.gateway.port }}
+      timeout: 300ms
+      retries:
+        attempts: 0
+    - name: s2-get-history
+      match:
+        - uri:
+            regex: "/v1/chats/[^/]+/history"
+          method:
+            exact: GET
+      route:
+        - destination:
+            host: gateway
+            port:
+              number: {{ .Values.services.gateway.port }}
+      timeout: 800ms
+      retries:
+        attempts: 0
+    - name: s3-typing
+      match:
+        - uri:
+            regex: "/v1/chats/[^/]+/typing"
+          method:
+            exact: POST
+      route:
+        - destination:
+            host: gateway
+            port:
+              number: {{ .Values.services.gateway.port }}
+      timeout: 500ms
+      retries:
+        attempts: 0
+    - name: s3-presence
+      match:
+        - uri:
+            prefix: "/v1/presence/"
+      route:
+        - destination:
+            host: gateway
+            port:
+              number: {{ .Values.services.gateway.port }}
+      timeout: 500ms
+      retries:
+        attempts: 0
+    - name: s0-create-chat
+      match:
+        - uri:
+            exact: "/v1/chats"
+          method:
+            exact: POST
+      route:
+        - destination:
+            host: gateway
+            port:
+              number: {{ .Values.services.gateway.port }}
+      timeout: 500ms
+      retries:
+        attempts: 0
+    - name: s1-receipt
+      match:
+        - uri:
+            regex: "/v1/messages/[^/]+/receipt"
+          method:
+            exact: POST
+      route:
+        - destination:
+            host: gateway
+            port:
+              number: {{ .Values.services.gateway.port }}
+      timeout: 300ms
+      retries:
+        attempts: 0
+    - name: s5-moderation
+      match:
+        - uri:
+            regex: "/v1/messages/[^/]+"
+          method:
+            exact: DELETE
+      route:
+        - destination:
+            host: gateway
+            port:
+              number: {{ .Values.services.gateway.port }}
+      timeout: 1500ms
+      retries:
+        attempts: 0
+    - name: ws-upgrade
+      match:
+      - uri:
+          exact: "/ws"
+      route:
+      - destination:
+          host: gateway
+          port:
+            number: {{ .Values.services.gateway.port }}
+      timeout: 0s
+      retries:
+        attempts: 0
+    - name: default
+      route:
+        - destination:
+            host: gateway
+            port:
+              number: {{ .Values.services.gateway.port }}
+      timeout: 500ms
+      retries:
+        attempts: 0
+---
+# Связи 3a/3b: Gateway -> Message Service
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: message-service
+spec:
+  hosts:
+    - message-service
+  http:
+    - name: send-message-3a
+      match:
+        - uri:
+            prefix: "/messenger.message.v1.MessageService/SendMessage"
+      route:
+        - destination:
+            host: message-service
+            port:
+              number: {{ index .Values.services "message-service" "port" }}
+      timeout: 100ms
+      retries:
+        attempts: 1
+        perTryTimeout: 40ms
+        retryOn: "unavailable,deadline-exceeded,reset,connect-failure,refused-stream"
+    - name: delivery-receipt-3b
+      match:
+        - uri:
+            prefix: "/messenger.message.v1.MessageService/DeliveryReceipt"
+      route:
+        - destination:
+            host: message-service
+            port:
+              number: {{ index .Values.services "message-service" "port" }}
+      timeout: 50ms
+      retries:
+        attempts: 1
+        perTryTimeout: 20ms
+        retryOn: "unavailable,deadline-exceeded,reset,connect-failure,refused-stream"
+---
+# Связь 4: Gateway -> History Service
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: history-service
+spec:
+  hosts:
+    - history-service
+  http:
+    - name: get-history-4
+      match:
+        - uri:
+            prefix: "/messenger.history.v1.HistoryService/GetHistory"
+      route:
+        - destination:
+            host: history-service
+            port:
+              number: {{ index .Values.services "history-service" "port" }}
+      timeout: 550ms
+      retries:
+        attempts: 1
+        perTryTimeout: 250ms
+        retryOn: "unavailable,deadline-exceeded,reset,connect-failure,refused-stream"
+---
+# Связи 5a/5b: Gateway -> Presence Service
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: presence-service
+spec:
+  hosts:
+    - presence-service
+  http:
+    - name: presence-5a-5b
+      match:
+        - uri:
+            prefix: "/messenger.presence.v1.PresenceService/"
+      route:
+        - destination:
+            host: presence-service
+            port:
+              number: {{ index .Values.services "presence-service" "port" }}
+      timeout: 40ms
+      retries:
+        attempts: 1
+        perTryTimeout: 15ms
+        retryOn: "unavailable,deadline-exceeded,reset,connect-failure,refused-stream"
+---
+# Связи 6a/6b и 16: Gateway/Delivery Worker -> Chat Service
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: chat-service
+spec:
+  hosts:
+    - chat-service
+  http:
+    # Связь 16: Delivery Worker -> Chat Service (GetChatMembers)
+    - name: get-chat-members-16
+      match:
+        - uri:
+            prefix: "/messenger.chat.v1.ChatService/GetChatMembers"
+          sourceLabels:
+            app: delivery-worker
+      route:
+        - destination:
+            host: chat-service
+            port:
+              number: {{ index .Values.services "chat-service" "port" }}
+      timeout: 100ms
+      retries:
+        attempts: 1
+        perTryTimeout: 40ms
+        retryOn: "unavailable,deadline-exceeded,reset,connect-failure,refused-stream"
+    # Связи 6a/6b: Gateway -> Chat Service
+    - name: chat-6a-6b
+      match:
+        - uri:
+            prefix: "/messenger.chat.v1.ChatService/"
+      route:
+        - destination:
+            host: chat-service
+            port:
+              number: {{ index .Values.services "chat-service" "port" }}
+      timeout: 100ms
+      retries:
+        attempts: 1
+        perTryTimeout: 40ms
+        retryOn: "unavailable,deadline-exceeded,reset,connect-failure,refused-stream"
+---
+# Связь 7: Gateway -> Moderation Service
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: moderation-service
+spec:
+  hosts:
+    - moderation-service
+  http:
+    - name: delete-message-7
+      match:
+        - uri:
+            prefix: "/messenger.moderation.v1.ModerationService/DeleteMessage"
+      route:
+        - destination:
+            host: moderation-service
+            port:
+              number: {{ index .Values.services "moderation-service" "port" }}
+      timeout: 300ms
+      retries:
+        attempts: 1
+        perTryTimeout: 120ms
+        retryOn: "unavailable,deadline-exceeded,reset,connect-failure,refused-stream"
+---
+# Связь 17: Delivery Worker -> Gateway
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: gateway-from-dw
+spec:
+  hosts:
+    - gateway
+  http:
+    - name: deliver-message-17
+      match:
+        - uri:
+            prefix: "/messenger.gateway.v1.GatewayService/DeliverMessage"
+      route:
+        - destination:
+            host: gateway
+            port:
+              number: {{ .Values.services.gateway.port }}
+      timeout: 200ms
+      retries:
+        attempts: 1
+        perTryTimeout: 80ms
+        retryOn: "unavailable,deadline-exceeded,reset,connect-failure,refused-stream"
+{{- end }}

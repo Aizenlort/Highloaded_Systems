@@ -1,0 +1,26 @@
+apiVersion: telemetry.istio.io/v1alpha1
+kind: Telemetry
+metadata:
+  name: ingressgateway-telemetry
+  namespace: istio-system
+spec:
+  selector:
+    matchLabels:
+      istio: ingress
+  metrics:
+    - providers:
+        - name: prometheus
+      overrides:
+        # Метка scenario: имя сценария вместо пути с ID (кардинальность ограничена).
+        - match:
+            metric: REQUEST_COUNT
+          tagOverrides:
+            scenario:
+              operation: UPSERT
+              value: "request.url_path.matches('^/v1/chats/[^/]+/history$') ? 's2_get_history' : 'other'"
+        - match:
+            metric: REQUEST_DURATION
+          tagOverrides:
+            scenario:
+              operation: UPSERT
+              value: "request.url_path.matches('^/v1/chats/[^/]+/history$') ? 's2_get_history' : 'other'"

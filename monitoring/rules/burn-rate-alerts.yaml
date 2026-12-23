@@ -1,0 +1,84 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: messenger-burn-rate-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: messenger-burn-rate
+      interval: 30s
+      rules:
+        - alert: GatewayAvailabilityBurnRateHigh
+          expr: |
+            (
+              sum(rate(istio_requests_total{
+                reporter="source", source_workload="istio-ingress",
+                destination_service_name="gateway", destination_service_namespace="messenger",
+                response_code=~"5.."
+              }[1h]))
+              /
+              sum(rate(istio_requests_total{
+                reporter="source", source_workload="istio-ingress",
+                destination_service_name="gateway", destination_service_namespace="messenger"
+              }[1h]))
+            ) / 0.001 > 14.4
+            and
+            (
+              sum(rate(istio_requests_total{
+                reporter="source", source_workload="istio-ingress",
+                destination_service_name="gateway", destination_service_namespace="messenger",
+                response_code=~"5.."
+              }[5m]))
+              /
+              sum(rate(istio_requests_total{
+                reporter="source", source_workload="istio-ingress",
+                destination_service_name="gateway", destination_service_namespace="messenger"
+              }[5m]))
+            ) / 0.001 > 14.4
+          labels:
+            severity: page
+          annotations:
+            summary: "Доступность Gateway (сценарий S2, загрузка истории): быстрое расходование бюджета ошибок"
+            description: "Скорость расходования бюджета доступности превышает 14.4x допустимой одновременно в окнах 1h и 5m. SLO: 99.9% успешных запросов Gateway за 30 суток (покрывает S2). SLI считается по всему клиентскому трафику входного шлюза."
+        - alert: S2LatencyBurnRateHigh
+          expr: |
+            (
+              1 -
+              (
+                sum(rate(istio_request_duration_milliseconds_bucket{
+                  reporter="source", source_workload="istio-ingress",
+                  destination_service_name="gateway", destination_service_namespace="messenger",
+                  scenario="s2_get_history", le="500"
+                }[1h]))
+                /
+                sum(rate(istio_request_duration_milliseconds_count{
+                  reporter="source", source_workload="istio-ingress",
+                  destination_service_name="gateway", destination_service_namespace="messenger",
+                  scenario="s2_get_history"
+                }[1h]))
+              )
+            ) / 0.01 > 14.4
+            and
+            (
+              1 -
+              (
+                sum(rate(istio_request_duration_milliseconds_bucket{
+                  reporter="source", source_workload="istio-ingress",
+                  destination_service_name="gateway", destination_service_namespace="messenger",
+                  scenario="s2_get_history", le="500"
+                }[5m]))
+                /
+                sum(rate(istio_request_duration_milliseconds_count{
+                  reporter="source", source_workload="istio-ingress",
+                  destination_service_name="gateway", destination_service_namespace="messenger",
+                  scenario="s2_get_history"
+                }[5m]))
+              )
+            ) / 0.01 > 14.4
+          labels:
+            severity: page
+          annotations:
+            summary: "S2 (загрузка истории): быстрое расходование бюджета задержки"
+            description: "Скорость расходования бюджета задержки S2 превышает 14.4x допустимой одновременно в окнах 1h и 5m. SLO: 99% запросов GetHistory <= 800 мс за 30 суток; SLI считается по бакету 500 мс (ближайший меньший к 800 мс)."

@@ -1,0 +1,19 @@
+{{- range $name, $svc := .Values.services }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    app: {{ $name }}
+spec:
+  ports:
+    - name: {{ $svc.protocol }}
+      port: {{ $svc.port }}
+      targetPort: {{ $svc.port }}
+    - name: http-metrics
+      port: {{ $svc.metricsPort }}
+      targetPort: {{ $svc.metricsPort }}
+  selector:
+    app: {{ $name }}
+---
+{{- end }}

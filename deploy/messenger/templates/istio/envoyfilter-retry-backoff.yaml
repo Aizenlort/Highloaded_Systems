@@ -1,0 +1,155 @@
+{{- if .Values.global.istio.enabled }}
+# Паузы перед повтором из BUDGET: в HTTPRetry нет поля backoff,
+# поэтому retry_back_off задаётся per-route через EnvoyFilter.
+# base_interval = max_interval = пауза из BUDGET (рост интервала отключён).
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: retry-backoff
+spec:
+  configPatches:
+    # 3a: Gateway -> MessageService.SendMessage, пауза 10 мс
+    - applyTo: HTTP_ROUTE
+      match:
+        context: SIDECAR_OUTBOUND
+        routeConfiguration:
+          portNumber: {{ index .Values.services "message-service" "port" }}
+          vhost:
+            name: message-service.{{ .Release.Namespace }}.svc.cluster.local:{{ index .Values.services "message-service" "port" }}
+            route:
+              name: send-message-3a
+      patch:
+        operation: MERGE
+        value:
+          route:
+            retry_policy:
+              retry_back_off:
+                base_interval: 0.010s
+                max_interval: 0.010s
+    # 3b: Gateway -> MessageService.DeliveryReceipt, пауза 5 мс
+    - applyTo: HTTP_ROUTE
+      match:
+        context: SIDECAR_OUTBOUND
+        routeConfiguration:
+          portNumber: {{ index .Values.services "message-service" "port" }}
+          vhost:
+            name: message-service.{{ .Release.Namespace }}.svc.cluster.local:{{ index .Values.services "message-service" "port" }}
+            route:
+              name: delivery-receipt-3b
+      patch:
+        operation: MERGE
+        value:
+          route:
+            retry_policy:
+              retry_back_off:
+                base_interval: 0.005s
+                max_interval: 0.005s
+    # 4: Gateway -> HistoryService.GetHistory, пауза 10 мс
+    - applyTo: HTTP_ROUTE
+      match:
+        context: SIDECAR_OUTBOUND
+        routeConfiguration:
+          portNumber: {{ index .Values.services "history-service" "port" }}
+          vhost:
+            name: history-service.{{ .Release.Namespace }}.svc.cluster.local:{{ index .Values.services "history-service" "port" }}
+            route:
+              name: get-history-4
+      patch:
+        operation: MERGE
+        value:
+          route:
+            retry_policy:
+              retry_back_off:
+                base_interval: 0.010s
+                max_interval: 0.010s
+    # 5a/5b: Gateway -> PresenceService, пауза 5 мс
+    - applyTo: HTTP_ROUTE
+      match:
+        context: SIDECAR_OUTBOUND
+        routeConfiguration:
+          portNumber: {{ index .Values.services "presence-service" "port" }}
+          vhost:
+            name: presence-service.{{ .Release.Namespace }}.svc.cluster.local:{{ index .Values.services "presence-service" "port" }}
+            route:
+              name: presence-5a-5b
+      patch:
+        operation: MERGE
+        value:
+          route:
+            retry_policy:
+              retry_back_off:
+                base_interval: 0.005s
+                max_interval: 0.005s
+    # 16: Delivery Worker -> ChatService.GetChatMembers, пауза 10 мс
+    - applyTo: HTTP_ROUTE
+      match:
+        context: SIDECAR_OUTBOUND
+        routeConfiguration:
+          portNumber: {{ index .Values.services "chat-service" "port" }}
+          vhost:
+            name: chat-service.{{ .Release.Namespace }}.svc.cluster.local:{{ index .Values.services "chat-service" "port" }}
+            route:
+              name: get-chat-members-16
+      patch:
+        operation: MERGE
+        value:
+          route:
+            retry_policy:
+              retry_back_off:
+                base_interval: 0.010s
+                max_interval: 0.010s
+    # 6a/6b: Gateway -> ChatService, пауза 10 мс
+    - applyTo: HTTP_ROUTE
+      match:
+        context: SIDECAR_OUTBOUND
+        routeConfiguration:
+          portNumber: {{ index .Values.services "chat-service" "port" }}
+          vhost:
+            name: chat-service.{{ .Release.Namespace }}.svc.cluster.local:{{ index .Values.services "chat-service" "port" }}
+            route:
+              name: chat-6a-6b
+      patch:
+        operation: MERGE
+        value:
+          route:
+            retry_policy:
+              retry_back_off:
+                base_interval: 0.010s
+                max_interval: 0.010s
+    # 7: Gateway -> ModerationService.DeleteMessage, пауза 10 мс
+    - applyTo: HTTP_ROUTE
+      match:
+        context: SIDECAR_OUTBOUND
+        routeConfiguration:
+          portNumber: {{ index .Values.services "moderation-service" "port" }}
+          vhost:
+            name: moderation-service.{{ .Release.Namespace }}.svc.cluster.local:{{ index .Values.services "moderation-service" "port" }}
+            route:
+              name: delete-message-7
+      patch:
+        operation: MERGE
+        value:
+          route:
+            retry_policy:
+              retry_back_off:
+                base_interval: 0.010s
+                max_interval: 0.010s
+    # 17: Delivery Worker -> GatewayService.DeliverMessage, пауза 20 мс
+    - applyTo: HTTP_ROUTE
+      match:
+        context: SIDECAR_OUTBOUND
+        routeConfiguration:
+          portNumber: {{ .Values.services.gateway.port }}
+          vhost:
+            name: gateway.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.services.gateway.port }}
+            route:
+              name: deliver-message-17
+      patch:
+        operation: MERGE
+        value:
+          route:
+            retry_policy:
+              retry_back_off:
+                base_interval: 0.020s
+                max_interval: 0.020s
+{{- end }}
