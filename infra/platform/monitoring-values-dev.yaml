@@ -3,6 +3,7 @@ crds:
 
 prometheus:
   prometheusSpec:
+    retention: 7d
     resources:
       requests:
         cpu: 500m
@@ -13,6 +14,7 @@ prometheus:
     storageSpec:
       volumeClaimTemplate:
         spec:
+          storageClassName: yc-network-ssd
           resources:
             requests:
               storage: 10Gi

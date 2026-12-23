@@ -15,6 +15,11 @@ resource "helm_release" "istiod" {
   chart      = "istiod"
   version    = "1.22.0"
   namespace  = "istio-system"
+  
+  set {
+    name  = "values.pilot.env.ENABLE_NATIVE_SIDECARS"
+    value = "true"
+  }
 
   # Зависимость гарантирует, что istiod установится после base
   depends_on = [helm_release.istio_base]
@@ -29,13 +34,13 @@ resource "helm_release" "istio_gateway" {
   namespace  = "istio-system"
 
   set {
-    name  = "service.annotations.yandex\\.cloud/load-balancer-ip"
-    value = var.lb_ip
+    name  = "service.type"
+    value = "LoadBalancer"
   }
 
   set {
-    name  = "service.type"
-    value = "LoadBalancer"
+    name  = "service.loadBalancerIP"
+    value = var.lb_ip
   }
 
   depends_on = [helm_release.istiod]

@@ -14,7 +14,7 @@ resource "yandex_mdb_postgresql_cluster" "pg" {
   }
 
   dynamic "host" {
-    for_each = yandex_vpc_subnet.k8s_subnet
+    for_each = var.env_name == "prod" ? slice(yandex_vpc_subnet.k8s_subnet, 0, 2) : slice(yandex_vpc_subnet.k8s_subnet, 0, 1)
     content {
       zone      = host.value.zone
       subnet_id = host.value.id
@@ -40,7 +40,7 @@ resource "yandex_mdb_redis_cluster" "redis" {
   }
 
   dynamic "host" {
-    for_each = yandex_vpc_subnet.k8s_subnet
+    for_each = var.env_name == "prod" ? slice(yandex_vpc_subnet.k8s_subnet, 0, 2) : slice(yandex_vpc_subnet.k8s_subnet, 0, 1)
     content {
       zone      = host.value.zone
       subnet_id = host.value.id

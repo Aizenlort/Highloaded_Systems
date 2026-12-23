@@ -15,9 +15,14 @@ resource "yandex_vpc_security_group" "k8s_sg" {
   network_id = yandex_vpc_network.k8s_network.id
 
   ingress {
-    description    = "K8s intra-cluster"
+    description    = "K8s intra-cluster (all 10.x subnets and pod IPs)"
     protocol       = "ANY"
-    v4_cidr_blocks = ["10.0.0.0/16"]
+    v4_cidr_blocks = ["10.0.0.0/8"]
+  }
+  ingress {
+    description    = "Yandex LB health checks"
+    protocol       = "TCP"
+    v4_cidr_blocks = ["198.18.235.0/24", "198.18.248.0/24"]
   }
   ingress {
     description    = "Istio ingress HTTP"
@@ -29,6 +34,13 @@ resource "yandex_vpc_security_group" "k8s_sg" {
     description    = "Istio ingress HTTPS"
     protocol       = "TCP"
     port           = 443
+    v4_cidr_blocks = ["0.0.0.0/0"]
+  }
+  ingress {
+    description    = "NodePort range from Yandex NLB"
+    protocol       = "TCP"
+    port           = 30000
+    to_port        = 32767
     v4_cidr_blocks = ["0.0.0.0/0"]
   }
   egress {
@@ -43,16 +55,16 @@ resource "yandex_vpc_security_group" "mdb_sg" {
   network_id = yandex_vpc_network.k8s_network.id
 
   ingress {
-    description    = "K8s to MDB"
+    description    = "K8s to PostgreSQL (6432)"
     protocol       = "TCP"
     port           = 6432
-    v4_cidr_blocks = ["10.0.0.0/16"]
+    v4_cidr_blocks = ["10.0.0.0/8"]
   }
   ingress {
-    description    = "K8s to Redis"
+    description    = "K8s to Redis (6379)"
     protocol       = "TCP"
     port           = 6379
-    v4_cidr_blocks = ["10.0.0.0/16"]
+    v4_cidr_blocks = ["10.0.0.0/8"]
   }
   egress {
     description    = "Any outbound"
@@ -61,7 +73,6 @@ resource "yandex_vpc_security_group" "mdb_sg" {
   }
 }
 
-# Статический внешний IP для входного шлюза Istio
 resource "yandex_vpc_address" "lb_ip" {
   name = "messenger-${var.env_name}-lb-ip"
   external_ipv4_address {

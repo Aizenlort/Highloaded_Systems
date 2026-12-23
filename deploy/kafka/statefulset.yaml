@@ -37,11 +37,13 @@ spec:
               name: broker
             - containerPort: 9093
               name: controller
+          command:
+            - /bin/bash
+            - -c
+            - |
+              export KAFKA_CFG_NODE_ID=${HOSTNAME##*-}
+              exec /opt/bitnami/scripts/kafka/run.sh
           env:
-            - name: KAFKA_CFG_NODE_ID
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.name
             - name: KAFKA_CFG_PROCESS_ROLES
               value: "broker,controller"
             - name: KAFKA_CFG_CONTROLLER_QUORUM_VOTERS
@@ -92,7 +94,7 @@ spec:
         name: data
       spec:
         accessModes: ["ReadWriteOnce"]
-        storageClassName: network-ssd
+        storageClassName: yc-network-ssd
         resources:
           requests:
             storage: 4Ti

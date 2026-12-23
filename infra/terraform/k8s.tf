@@ -13,8 +13,9 @@ resource "yandex_kubernetes_cluster" "k8s_cluster" {
         }
       }
     }
-    version   = var.k8s_version
-    public_ip = true
+    version            = var.k8s_version
+    public_ip          = true
+    security_group_ids = [yandex_vpc_security_group.k8s_sg.id]
   }
 
   service_account_id      = "ajeqqqqqqqqqqqqqqqqq" # Заглушка для валидации

@@ -30,7 +30,7 @@ services:
     pdb: { enabled: true, maxUnavailable: 1 }
 
   chat-service:
-    replicas: 2
+    replicas: 3
     pdb: { enabled: true, maxUnavailable: 1 }
 
   moderation-service:

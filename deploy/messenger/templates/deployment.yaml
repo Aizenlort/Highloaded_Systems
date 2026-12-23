@@ -6,18 +6,20 @@ metadata:
   labels:
     app: {{ $name }}
 spec:
+{{- if not (and $svc.hpa $svc.hpa.enabled) }}
   replicas: {{ $svc.replicas }}
+{{- end }}
   selector:
     matchLabels:
       app: {{ $name }}
   template:
     metadata:
       annotations:
-        proxy.istio.io/config: '{"holdApplicationUntilProxyStarts": true, "terminationDrainDuration": "10s"}'
+        sidecar.istio.io/nativeSidecar: "true"
       labels:
         app: {{ $name }}
     spec:
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: 60
       containers:
         - name: {{ $name }}
           image: "{{ $.Values.global.imageRegistry }}/{{ $name }}:{{ $.Values.global.imageTag }}"
@@ -38,7 +40,7 @@ spec:
           lifecycle:
             preStop:
               exec:
-                command: ["/bin/sh", "-c", "sleep 10"]
+                command: ["/bin/sh", "-c", "sleep 5"]
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone

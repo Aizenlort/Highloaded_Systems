@@ -11,8 +11,8 @@ services:
       limits: { cpu: "2", memory: "2Gi" }
     hpa:
       enabled: false
-      minReplicas: 3
-      maxReplicas: 24
+      minReplicas: 6
+      maxReplicas: 27
       targetCPU: 70
     pdb:
       enabled: false
@@ -26,8 +26,8 @@ services:
       limits: { cpu: "2", memory: "2Gi" }
     hpa:
       enabled: false
-      minReplicas: 3
-      maxReplicas: 15
+      minReplicas: 5
+      maxReplicas: 21
       targetCPU: 75
     pdb:
       enabled: false
@@ -42,7 +42,7 @@ services:
     hpa:
       enabled: false
       minReplicas: 3
-      maxReplicas: 10
+      maxReplicas: 12
       targetCPU: 70
     pdb:
       enabled: false
@@ -57,7 +57,7 @@ services:
     hpa:
       enabled: false
       minReplicas: 3
-      maxReplicas: 8
+      maxReplicas: 9
       targetCPU: 70
     pdb:
       enabled: false
@@ -71,8 +71,8 @@ services:
       limits: { cpu: "2", memory: "2Gi" }
     hpa:
       enabled: false
-      minReplicas: 3
-      maxReplicas: 25
+      minReplicas: 6
+      maxReplicas: 24
       targetCPU: 70
     pdb:
       enabled: false
@@ -87,7 +87,7 @@ services:
     hpa:
       enabled: false
       minReplicas: 3
-      maxReplicas: 15
+      maxReplicas: 14
       targetCPU: 80
     pdb:
       enabled: false
@@ -95,7 +95,7 @@ services:
 
   chat-service:
     port: 9095
-    replicas: 2
+    replicas: 3
     resources:
       requests: { cpu: "200m", memory: "256Mi" }
       limits: { cpu: "500m", memory: "512Mi" }
