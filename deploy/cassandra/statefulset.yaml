@@ -1,0 +1,85 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cassandra
+  namespace: messenger
+spec:
+  serviceName: cassandra
+  replicas: 3
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app: cassandra
+  template:
+    metadata:
+      labels:
+        app: cassandra
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: cassandra
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: cassandra
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: cassandra
+          image: cassandra:5.0
+          ports:
+            - containerPort: 9042
+              name: cql
+            - containerPort: 7000
+              name: intra
+            - containerPort: 7001
+              name: tls-intra
+          env:
+            - name: CASSANDRA_SEEDS
+              value: "cassandra-0.cassandra.messenger.svc.cluster.local,cassandra-1.cassandra.messenger.svc.cluster.local"
+            - name: CASSANDRA_CLUSTER_NAME
+              value: "messenger"
+            - name: CASSANDRA_DC
+              value: "dc1"
+            - name: CASSANDRA_RACK
+              value: "rack1"
+            - name: CASSANDRA_ENDPOINT_SNITCH
+              value: "GossipingPropertyFileSnitch"
+            - name: MAX_HEAP_SIZE
+              value: "4G"
+            - name: HEAP_NEWSIZE
+              value: "800M"
+          resources:
+            requests:
+              cpu: "2"
+              memory: 8Gi
+            limits:
+              cpu: "4"
+              memory: 12Gi
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "cqlsh -e 'describe keyspaces'"]
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          livenessProbe:
+            tcpSocket:
+              port: 9042
+            initialDelaySeconds: 120
+            periodSeconds: 30
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/cassandra
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: yc-network-ssd
+        resources:
+          requests:
+            storage: 2Ti

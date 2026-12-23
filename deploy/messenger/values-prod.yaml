@@ -1,0 +1,38 @@
+services:
+  gateway:
+    replicas: 7
+    hpa: { enabled: true }
+    pdb: { enabled: true, maxUnavailable: 1 }
+
+  message-service:
+    replicas: 6
+    hpa: { enabled: true }
+    pdb: { enabled: true, maxUnavailable: 1 }
+
+  presence-service:
+    replicas: 5
+    hpa: { enabled: true }
+    pdb: { enabled: true, maxUnavailable: 1 }
+
+  history-service:
+    replicas: 4
+    hpa: { enabled: true }
+    pdb: { enabled: true, maxUnavailable: 1 }
+
+  delivery-worker:
+    replicas: 6
+    hpa: { enabled: true }
+    pdb: { enabled: true, maxUnavailable: 1 }
+
+  notification-service:
+    replicas: 8
+    hpa: { enabled: true }
+    pdb: { enabled: true, maxUnavailable: 1 }
+
+  chat-service:
+    replicas: 3
+    pdb: { enabled: true, maxUnavailable: 1 }
+
+  moderation-service:
+    replicas: 2
+    pdb: { enabled: true, maxUnavailable: 1 }
