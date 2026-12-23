@@ -7,125 +7,78 @@ metadata:
     release: kube-prometheus-stack
 spec:
   groups:
-    - name: messenger-s1-burn-rate
+    - name: messenger-burn-rate
       interval: 30s
       rules:
-        - alert: S1AvailabilityBurnRateHigh
+        - alert: GatewayAvailabilityBurnRateHigh
           expr: |
             (
-              sum(
-                rate(
-                  istio_requests_total{
-                    destination_service_name="gateway",
-                    destination_service_namespace="messenger",
-                    url_path=~"/chats/[^/]+/messages",
-                    request_method="POST",
-                    response_code=~"5.."
-                  }[1h]
-                )
-              )
+              sum(rate(istio_requests_total{
+                reporter="source", source_workload="istio-ingress",
+                destination_service_name="gateway", destination_service_namespace="messenger",
+                response_code=~"5.."
+              }[1h]))
               /
-              sum(
-                rate(
-                  istio_requests_total{
-                    destination_service_name="gateway",
-                    destination_service_namespace="messenger",
-                    url_path=~"/chats/[^/]+/messages",
-                    request_method="POST"
-                  }[1h]
-                )
-              )
+              sum(rate(istio_requests_total{
+                reporter="source", source_workload="istio-ingress",
+                destination_service_name="gateway", destination_service_namespace="messenger"
+              }[1h]))
             ) / 0.001 > 14.4
             and
             (
-              sum(
-                rate(
-                  istio_requests_total{
-                    destination_service_name="gateway",
-                    destination_service_namespace="messenger",
-                    url_path=~"/chats/[^/]+/messages",
-                    request_method="POST",
-                    response_code=~"5.."
-                  }[5m]
-                )
-              )
+              sum(rate(istio_requests_total{
+                reporter="source", source_workload="istio-ingress",
+                destination_service_name="gateway", destination_service_namespace="messenger",
+                response_code=~"5.."
+              }[5m]))
               /
-              sum(
-                rate(
-                  istio_requests_total{
-                    destination_service_name="gateway",
-                    destination_service_namespace="messenger",
-                    url_path=~"/chats/[^/]+/messages",
-                    request_method="POST"
-                  }[5m]
-                )
-              )
+              sum(rate(istio_requests_total{
+                reporter="source", source_workload="istio-ingress",
+                destination_service_name="gateway", destination_service_namespace="messenger"
+              }[5m]))
             ) / 0.001 > 14.4
           labels:
             severity: page
           annotations:
-            summary: "S1 (личное сообщение): быстрое расходование бюджета доступности"
-            description: "Скорость расходования бюджета ошибок доступности S1 превышает 14.4x допустимой одновременно в окнах 1h и 5m. SLO: 99.9% успешных запросов за 30 суток."
-
-        - alert: S1LatencyBurnRateHigh
+            summary: "Доступность Gateway (сценарий S2, загрузка истории): быстрое расходование бюджета ошибок"
+            description: "Скорость расходования бюджета доступности превышает 14.4x допустимой одновременно в окнах 1h и 5m. SLO: 99.9% успешных запросов Gateway за 30 суток (покрывает S2). SLI считается по всему клиентскому трафику входного шлюза."
+        - alert: S2LatencyBurnRateHigh
           expr: |
             (
               1 -
               (
-                sum(
-                  rate(
-                    istio_request_duration_milliseconds_bucket{
-                      destination_service_name="gateway",
-                      destination_service_namespace="messenger",
-                      url_path=~"/chats/[^/]+/messages",
-                      request_method="POST",
-                      le="250"
-                    }[1h]
-                  )
-                )
+                sum(rate(istio_request_duration_milliseconds_bucket{
+                  reporter="source", source_workload="istio-ingress",
+                  destination_service_name="gateway", destination_service_namespace="messenger",
+                  scenario="s2_get_history", le="500"
+                }[1h]))
                 /
-                sum(
-                  rate(
-                    istio_request_duration_milliseconds_count{
-                      destination_service_name="gateway",
-                      destination_service_namespace="messenger",
-                      url_path=~"/chats/[^/]+/messages",
-                      request_method="POST"
-                    }[1h]
-                  )
-                )
+                sum(rate(istio_request_duration_milliseconds_count{
+                  reporter="source", source_workload="istio-ingress",
+                  destination_service_name="gateway", destination_service_namespace="messenger",
+                  scenario="s2_get_history"
+                }[1h]))
               )
             ) / 0.01 > 14.4
             and
             (
               1 -
               (
-                sum(
-                  rate(
-                    istio_request_duration_milliseconds_bucket{
-                      destination_service_name="gateway",
-                      destination_service_namespace="messenger",
-                      url_path=~"/chats/[^/]+/messages",
-                      request_method="POST",
-                      le="250"
-                    }[5m]
-                  )
-                )
+                sum(rate(istio_request_duration_milliseconds_bucket{
+                  reporter="source", source_workload="istio-ingress",
+                  destination_service_name="gateway", destination_service_namespace="messenger",
+                  scenario="s2_get_history", le="500"
+                }[5m]))
                 /
-                sum(
-                  rate(
-                    istio_request_duration_milliseconds_count{
-                      destination_service_name="gateway",
-                      destination_service_namespace="messenger",
-                      url_path=~"/chats/[^/]+/messages",
-                      request_method="POST"
-                    }[5m]
-                  )
-                )
+                sum(rate(istio_request_duration_milliseconds_count{
+                  reporter="source", source_workload="istio-ingress",
+                  destination_service_name="gateway", destination_service_namespace="messenger",
+                  scenario="s2_get_history"
+                }[5m]))
               )
             ) / 0.01 > 14.4
           labels:
             severity: page
           annotations:
-            summary: "S1 (личное сообщение): быстрое расходование бюджета задержки"
-            description: "Скорость расходования бюджета ошибок задержки S1 превышает 14.4x допустимой одновременно в окнах 1h и 5m. SLO: 99% запросов <= 300 мс за 30 суток; SLI считается по бакету 250 мс (ближайший меньший к 300 мс)."
+            summary: "S2 (загрузка истории): быстрое расходование бюджета задержки"
+            description: "Скорость расходования бюджета задержки S2 превышает 14.4x допустимой одновременно в окнах 1h и 5m. SLO: 99% запросов GetHistory <= 800 мс за 30 суток; SLI считается по бакету 500 мс (ближайший меньший к 800 мс)."

@@ -6,7 +6,7 @@ metadata:
 spec:
   project: messenger-apps
   source:
-    repoURL: https://git.example.com/messenger/highloaded-systems.git
+    repoURL: https://github.com/Aizenlort/Highloaded_Systems.git
     targetRevision: DZ4
     path: deploy/messenger
     helm:
@@ -37,7 +37,7 @@ metadata:
 spec:
   project: messenger-apps
   source:
-    repoURL: https://git.example.com/messenger/highloaded-systems.git
+    repoURL: https://github.com/Aizenlort/Highloaded_Systems.git
     targetRevision: DZ4
     path: deploy/messenger
     helm:
@@ -68,7 +68,7 @@ metadata:
 spec:
   project: messenger-monitoring
   source:
-    repoURL: https://git.example.com/messenger/highloaded-systems.git
+    repoURL: https://github.com/Aizenlort/Highloaded_Systems.git
     targetRevision: DZ4
     path: monitoring
     directory:
@@ -91,7 +91,7 @@ metadata:
 spec:
   project: messenger-monitoring
   source:
-    repoURL: https://git.example.com/messenger/highloaded-systems.git
+    repoURL: https://github.com/Aizenlort/Highloaded_Systems.git
     targetRevision: DZ4
     path: monitoring
     directory:
@@ -114,7 +114,7 @@ metadata:
 spec:
   project: messenger-telemetry
   source:
-    repoURL: https://git.example.com/messenger/highloaded-systems.git
+    repoURL: https://github.com/Aizenlort/Highloaded_Systems.git
     targetRevision: DZ4
     path: deploy/telemetry-gateway
   destination:
@@ -133,7 +133,7 @@ metadata:
 spec:
   project: messenger-telemetry
   source:
-    repoURL: https://git.example.com/messenger/highloaded-systems.git
+    repoURL: https://github.com/Aizenlort/Highloaded_Systems.git
     targetRevision: DZ4
     path: deploy/telemetry-gateway
   destination:

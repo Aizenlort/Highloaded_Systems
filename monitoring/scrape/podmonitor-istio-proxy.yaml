@@ -23,7 +23,7 @@ spec:
           - chat-service
           - moderation-service
   podMetricsEndpoints:
-    - targetPort: 15020
+    - port: http-envoy-prom
       path: /stats/prometheus
       interval: 15s
       scrapeTimeout: 10s

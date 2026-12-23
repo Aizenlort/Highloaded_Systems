@@ -7,63 +7,52 @@ metadata:
     release: kube-prometheus-stack
 spec:
   groups:
-    - name: messenger-sli-s1
+    - name: messenger-sli
       interval: 30s
       rules:
-        # Доступность S1 за полное окно 30 суток
-        - record: sli:s1_requests:increase_30d
+        # Доступность: весь клиентский трафик входного шлюза (допущение в отчёте,
+        # соответствует определению SLO доступности в ДЗ2).
+        # reporter="source" + source_workload="istio-ingress" - только метрики шлюза:
+        # без двойного учёта destination-sidecar и без mesh-вызовов DW -> Gateway.
+        - record: sli:gateway_requests:increase_30d
           expr: |
-            sum(
-              increase(
-                istio_requests_total{
-                  destination_service_name="gateway",
-                  destination_service_namespace="messenger",
-                  url_path=~"/chats/[^/]+/messages",
-                  request_method="POST"
-                }[30d]
-              )
-            )
-        - record: sli:s1_good_requests:increase_30d
+            sum(increase(istio_requests_total{
+              reporter="source",
+              source_workload="istio-ingress",
+              destination_service_name="gateway",
+              destination_service_namespace="messenger"
+            }[30d]))
+        - record: sli:gateway_good_requests:increase_30d
           expr: |
-            sum(
-              increase(
-                istio_requests_total{
-                  destination_service_name="gateway",
-                  destination_service_namespace="messenger",
-                  url_path=~"/chats/[^/]+/messages",
-                  request_method="POST",
-                  response_code!~"5.."
-                }[30d]
-              )
-            )
-        - record: sli:s1_availability:ratio_30d
-          expr: sli:s1_good_requests:increase_30d / sli:s1_requests:increase_30d
-
-        # Задержка S1 за полное окно 30 суток (бакет 250 мс - ближайший меньший к 300 мс)
-        - record: sli:s1_latency_good:increase_30d
+            sum(increase(istio_requests_total{
+              reporter="source",
+              source_workload="istio-ingress",
+              destination_service_name="gateway",
+              destination_service_namespace="messenger",
+              response_code!~"5.."
+            }[30d]))
+        - record: sli:gateway_availability:ratio_30d
+          expr: sli:gateway_good_requests:increase_30d / sli:gateway_requests:increase_30d
+        # Задержка S2 (GetHistory): сценарий выделен меткой scenario из Telemetry.
+        # Бакет 500 мс - ближайший меньший к порогу SLO 800 мс.
+        - record: sli:s2_latency_good:increase_30d
           expr: |
-            sum(
-              increase(
-                istio_request_duration_milliseconds_bucket{
-                  destination_service_name="gateway",
-                  destination_service_namespace="messenger",
-                  url_path=~"/chats/[^/]+/messages",
-                  request_method="POST",
-                  le="250"
-                }[30d]
-              )
-            )
-        - record: sli:s1_latency_total:increase_30d
+            sum(increase(istio_request_duration_milliseconds_bucket{
+              reporter="source",
+              source_workload="istio-ingress",
+              destination_service_name="gateway",
+              destination_service_namespace="messenger",
+              scenario="s2_get_history",
+              le="500"
+            }[30d]))
+        - record: sli:s2_latency_total:increase_30d
           expr: |
-            sum(
-              increase(
-                istio_request_duration_milliseconds_count{
-                  destination_service_name="gateway",
-                  destination_service_namespace="messenger",
-                  url_path=~"/chats/[^/]+/messages",
-                  request_method="POST"
-                }[30d]
-              )
-            )
-        - record: sli:s1_latency_good:ratio_30d
-          expr: sli:s1_latency_good:increase_30d / sli:s1_latency_total:increase_30d
+            sum(increase(istio_request_duration_milliseconds_count{
+              reporter="source",
+              source_workload="istio-ingress",
+              destination_service_name="gateway",
+              destination_service_namespace="messenger",
+              scenario="s2_get_history"
+            }[30d]))
+        - record: sli:s2_latency_good:ratio_30d
+          expr: sli:s2_latency_good:increase_30d / sli:s2_latency_total:increase_30d

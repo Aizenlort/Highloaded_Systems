@@ -6,7 +6,7 @@ metadata:
 spec:
   description: Messenger applications for dev and prod
   sourceRepos:
-    - https://git.example.com/messenger/highloaded-systems.git
+    - https://github.com/Aizenlort/Highloaded_Systems.git
   destinations:
     - server: https://kubernetes.default.svc
       namespace: messenger
@@ -17,12 +17,6 @@ spec:
       kind: Deployment
     - group: ""
       kind: Service
-    - group: ""
-      kind: ConfigMap
-    - group: ""
-      kind: Secret
-    - group: ""
-      kind: ServiceAccount
     - group: autoscaling
       kind: HorizontalPodAutoscaler
     - group: policy
@@ -35,6 +29,8 @@ spec:
       kind: Gateway
     - group: security.istio.io
       kind: PeerAuthentication
+    - group: networking.istio.io
+      kind: EnvoyFilter
   clusterResourceWhitelist:
     - group: ""
       kind: Namespace
@@ -47,7 +43,7 @@ metadata:
 spec:
   description: Monitoring scrape configs and Prometheus rules
   sourceRepos:
-    - https://git.example.com/messenger/highloaded-systems.git
+    - https://github.com/Aizenlort/Highloaded_Systems.git
   destinations:
     - server: https://kubernetes.default.svc
       namespace: monitoring
@@ -70,7 +66,7 @@ metadata:
 spec:
   description: Istio Telemetry for ingress gateway
   sourceRepos:
-    - https://git.example.com/messenger/highloaded-systems.git
+    - https://github.com/Aizenlort/Highloaded_Systems.git
   destinations:
     - server: https://kubernetes.default.svc
       namespace: istio-system

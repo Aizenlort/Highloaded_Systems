@@ -13,7 +13,7 @@ spec:
     - name: s1-send-message
       match:
         - uri:
-            regex: "/chats/[^/]+/messages"
+            regex: "/v1/chats/[^/]+/messages"
           method:
             exact: POST
       route:
@@ -27,7 +27,7 @@ spec:
     - name: s2-get-history
       match:
         - uri:
-            regex: "/chats/[^/]+/history"
+            regex: "/v1/chats/[^/]+/history"
           method:
             exact: GET
       route:
@@ -41,7 +41,7 @@ spec:
     - name: s3-typing
       match:
         - uri:
-            regex: "/chats/[^/]+/typing"
+            regex: "/v1/chats/[^/]+/typing"
           method:
             exact: POST
       route:
@@ -55,7 +55,7 @@ spec:
     - name: s3-presence
       match:
         - uri:
-            prefix: "/presence/"
+            prefix: "/v1/presence/"
       route:
         - destination:
             host: gateway
@@ -67,7 +67,7 @@ spec:
     - name: s0-create-chat
       match:
         - uri:
-            exact: "/chats"
+            exact: "/v1/chats"
           method:
             exact: POST
       route:
@@ -81,7 +81,7 @@ spec:
     - name: s1-receipt
       match:
         - uri:
-            regex: "/messages/[^/]+/receipt"
+            regex: "/v1/messages/[^/]+/receipt"
           method:
             exact: POST
       route:
@@ -95,7 +95,7 @@ spec:
     - name: s5-moderation
       match:
         - uri:
-            regex: "/messages/[^/]+"
+            regex: "/v1/messages/[^/]+"
           method:
             exact: DELETE
       route:
@@ -104,6 +104,18 @@ spec:
             port:
               number: {{ .Values.services.gateway.port }}
       timeout: 1500ms
+      retries:
+        attempts: 0
+    - name: ws-upgrade
+      match:
+      - uri:
+          exact: "/ws"
+      route:
+      - destination:
+          host: gateway
+          port:
+            number: {{ .Values.services.gateway.port }}
+      timeout: 0s
       retries:
         attempts: 0
     - name: default

@@ -6,3 +6,6 @@ crash.log
 
 # For real project
 key.json
+
+# Istio validation
+.cache/

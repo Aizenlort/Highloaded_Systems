@@ -4,7 +4,7 @@ global:
   istio:
     enabled: true
     gatewaySelector:
-      istio: ingressgateway
+      istio: ingress
   metricsPort: 9099
 
 services:

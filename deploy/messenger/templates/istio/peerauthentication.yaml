@@ -1,4 +1,5 @@
 {{- if .Values.global.istio.enabled }}
+# Общая политика: строгий mTLS для всего namespace, без исключений портов.
 apiVersion: security.istio.io/v1beta1
 kind: PeerAuthentication
 metadata:
@@ -6,9 +7,22 @@ metadata:
 spec:
   mtls:
     mode: STRICT
+{{- range $name, $svc := .Values.services }}
+---
+# Исключение только для порта метрик приложения.
+# portLevelMtls действует только при наличии selector.
+apiVersion: security.istio.io/v1beta1
+kind: PeerAuthentication
+metadata:
+  name: metrics-mtls-{{ $name }}
+spec:
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  mtls:
+    mode: STRICT
   portLevelMtls:
-    "{{ .Values.global.metricsPort }}":
+    "{{ $.Values.global.metricsPort }}":
       mode: DISABLE
-    "15090":
-      mode: DISABLE
+{{- end }}
 {{- end }}
